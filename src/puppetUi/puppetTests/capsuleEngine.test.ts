@@ -13,8 +13,14 @@ import {
   FRONT_AUTO_DEPTH_ORDER,
   BACK_AUTO_DEPTH_ORDER,
   GARMENT_SLEEVE_RULES,
+  INNER_SEAM_ALPHA,
+  INNER_SEAM_WIDTH_RATIO,
   LAYER_MANIFEST,
   LIGNE_CLAIRE_INK,
+  PAPER_CUTOUT_COLOR,
+  PAPER_CUTOUT_COLOR_HEX,
+  PAPER_CUTOUT_DEFAULT_ENABLED,
+  PAPER_CUTOUT_RADIUS_PX,
   RIG_VERSION,
   ROAST_AND_GLOW_SWATCHES,
   resolveSleeveRule,
@@ -22,6 +28,7 @@ import {
   SIMULATION_ANIM_PRESETS,
   WARDROBE_CATEGORIES,
 } from '../../puppetEngine/constants';
+import { buildTurnaroundSvgMarkup } from '../../puppetEngine/capsuleSvgExport';
 import { generateRandomCharacterLook } from '../../puppetEngine/wardrobeRandomizer';
 import {
   ANIMATION_SCHEMA_VERSION,
@@ -43,14 +50,22 @@ import {
   STARTER_ANIMATION_CLIPS,
 } from '../../puppetEngine/animationSystem';
 import {
+  applyCapsuleSpringImpulse,
+  areCapsuleSpringsSettled,
   computeBezierArmGeometry,
   computeCapsuleAnchors,
   computeCapsuleMetrics,
+  computeQuadrantTurnSign,
   computeWardrobeLayerFit,
+  createCapsuleSprings,
   evaluateCapsuleRig,
   getBottomLayerSpec,
+  isTwoHandedPropStyle,
   sampleProceduralMotion,
   solveCapsuleDepthOrder,
+  stepCapsuleSprings,
+  TURN_ANTICIPATION_DURATION_SEC,
+  TWO_HANDED_PROP_MAX_ROLL_RAD,
 } from '../../puppetEngine/capsuleEngine';
 import {
   blendExpressionConfigs,
@@ -62,6 +77,24 @@ import {
   sampleSaccadeGaze,
 } from '../../puppetEngine/expressionEngine';
 import { LOWER_WAIST_BLEED_PX } from '../../puppetEngine/outfitSeams';
+import {
+  buildEquipPaintedPiecePatch,
+  buildEquipPaintedSetPatch,
+  buildPaintedAssetPackJson,
+  buildStandalonePieceSvg,
+  compactPiecePalette,
+  compilePieceVectors,
+  createBlankPixels,
+  createDefaultPaintedAssetLibrary,
+  flipPixelsHorizontal,
+  floodFillPixels,
+  isPaintableWardrobeSlot,
+  PAINTABLE_SLOT_DEFS,
+  paintBrushStroke,
+  parsePaintedAssetPackJson,
+  resamplePixels,
+  tracePixelGridToVectors,
+} from '../../puppetEngine/paintedAssets';
 import { buildCapsuleRigPresetPayload, parseCapsuleRigPresetJson } from '../../puppetEngine/exporters';
 import {
   assemblePuppetSystemUpdateEntries,
@@ -542,14 +575,58 @@ test('Puppet System Update ZIP exporter produces valid deterministic engine-only
   assert.deepStrictEqual(zipA, zipB);
 });
 
-test('Character Export Audit — all 14 live puppetEngine runtime files + generated index/adapter have 100% closed imports', () => {
+test('Character Export Audit — all live puppetEngine runtime files + generated index/adapter have 100% closed imports', () => {
   const engineDir = path.resolve(process.cwd(), 'src/puppetEngine');
-  const readEngine = (name: string) => fs.readFileSync(path.join(engineDir, name), 'utf8');
+  const walkTs = (dir: string, relBase = ''): string[] => {
+    const found: string[] = [];
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const rel = relBase ? `${relBase}/${entry.name}` : entry.name;
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) {
+        found.push(...walkTs(full, rel));
+      } else if (
+        entry.name.endsWith('.ts') &&
+        !entry.name.endsWith('.test.ts') &&
+        !entry.name.endsWith('.d.ts')
+      ) {
+        found.push(rel);
+      }
+    }
+    return found.sort();
+  };
+
+  const discovered = walkTs(engineDir);
+  const readEngine = (rel: string) => fs.readFileSync(path.join(engineDir, rel), 'utf8');
+  const canonicalSet = new Set([
+    'types.ts',
+    'constants.ts',
+    'outfitSeams.ts',
+    'paintedAssets.ts',
+    'expressionEngine.ts',
+    'expressionRenderer.ts',
+    'capsuleEngine.ts',
+    'curatedBottomRenderer.ts',
+    'curatedWardrobeRenderer.ts',
+    'capsuleRenderer.ts',
+    'capsuleSvgExport.ts',
+    'wardrobeCatalog.ts',
+    'wardrobeRandomizer.ts',
+    'animationSystem.ts',
+    'dioramaMath.ts',
+  ]);
+  const extraModules = discovered
+    .filter((rel) => !canonicalSet.has(rel))
+    .map((file) => ({
+      file,
+      role: 'Puppet engine sub-module',
+      content: readEngine(file),
+    }));
 
   const fullSources = {
     typesTs: readEngine('types.ts'),
     constantsTs: readEngine('constants.ts'),
     outfitSeamsTs: readEngine('outfitSeams.ts'),
+    paintedAssetsTs: readEngine('paintedAssets.ts'),
     expressionEngineTs: readEngine('expressionEngine.ts'),
     expressionRendererTs: readEngine('expressionRenderer.ts'),
     capsuleEngineTs: readEngine('capsuleEngine.ts'),
@@ -561,11 +638,13 @@ test('Character Export Audit — all 14 live puppetEngine runtime files + genera
     wardrobeRandomizerTs: readEngine('wardrobeRandomizer.ts'),
     animationSystemTs: readEngine('animationSystem.ts'),
     dioramaMathTs: readEngine('dioramaMath.ts'),
+    extraModules,
   };
 
   const barista = getPresetById('staff_clara');
   const runtimeEntries = assembleRuntimeBundleEntries({ activePreset: barista }, fullSources);
   const updateEntries = assemblePuppetSystemUpdateEntries(fullSources);
+  const expectedCount = discovered.length + 2; // + index.ts + style4CapsuleAdapter.ts
 
   for (const [label, entries, prefix] of [
     ['Runtime Bundle', runtimeEntries, 'style4-capsule-runtime/'],
@@ -577,7 +656,7 @@ test('Character Export Audit — all 14 live puppetEngine runtime files + genera
         tsFiles.set(e.path.slice(prefix.length), e.content);
       }
     }
-    assert.equal(tsFiles.size, 16, `${label} must package all 16 runtime TS modules`);
+    assert.equal(tsFiles.size, expectedCount, `${label} must package all ${expectedCount} runtime TS modules`);
     for (const [file, code] of tsFiles.entries()) {
       const specs = [...code.matchAll(/(?:import|export)[\s\S]*?from\s+['"]([^'"]+)['"]/g)].map(
         (m) => m[1]
@@ -591,8 +670,9 @@ test('Character Export Audit — all 14 live puppetEngine runtime files + genera
         );
         const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
         const candidateTs = resolved.endsWith('.ts') ? resolved : `${resolved}.ts`;
+        const candidateIndex = `${resolved}/index.ts`;
         assert.ok(
-          tsFiles.has(candidateTs),
+          tsFiles.has(candidateTs) || tsFiles.has(candidateIndex),
           `${label}: ${file} imports "${spec}" -> missing "${candidateTs}" in archive`
         );
       }
@@ -1346,5 +1426,401 @@ test('Modular L07a/L07b outfit seam rig enforces tuck swap, 6–10px waist bleed
   assert.ok(migratedUntucked.ordered.indexOf('L07a') < migratedUntucked.ordered.indexOf('L07b'));
   assert.ok(migratedTucked.ordered.indexOf('L07a') > migratedTucked.ordered.indexOf('L07b'));
 });
+
+test('Two-handed props (wooden_serving_tray & espresso_pitcher) anchor at farHand/nearHand midpoint, apply ±6° stride roll, and flip behind L07b on NW/NE', () => {
+  assert.equal(isTwoHandedPropStyle('wooden_serving_tray'), true);
+  assert.equal(isTwoHandedPropStyle('espresso_pitcher'), true);
+  assert.equal(isTwoHandedPropStyle('ceramic_latte_mug'), false);
+
+  const base = getPresetById('staff_mateo');
+  const peakPhase = 0.5 / 2.4;
+
+  for (const propStyle of ['wooden_serving_tray', 'espresso_pitcher'] as const) {
+    const preset: CapsuleRigPreset = {
+      ...base,
+      wardrobe: { ...base.wardrobe, mainPropStyle: propStyle, offHandPropStyle: 'none' },
+      physics: { ...base.physics, propAutoLevel: true, propSocketX: 0, propSocketY: 0 },
+    };
+
+    for (const dir of DIRECTIONS) {
+      const frame = evaluateCapsuleRig(preset, 'Walk Waddle', peakPhase, { direction: dir });
+      assert.equal(frame.isTwoHandedProp, true);
+
+      // Midpoint between farHand & nearHand
+      const expectedX = (frame.nodes.farHand.x + frame.nodes.nearHand.x) * 0.5;
+      const expectedY = (frame.nodes.farHand.y + frame.nodes.nearHand.y) * 0.5;
+      assert.ok(
+        Math.abs(frame.layers.L16.x - expectedX) < 1e-6,
+        `${dir} ${propStyle}: L16.x should equal midpoint (${expectedX}), got ${frame.layers.L16.x}`
+      );
+      assert.ok(
+        Math.abs(frame.layers.L16.y - expectedY) < 1e-6,
+        `${dir} ${propStyle}: L16.y should equal midpoint (${expectedY}), got ${frame.layers.L16.y}`
+      );
+
+      // Stride-coupled damped roll = waddleRoll * 0.35 clamped to ±6°
+      const expectedRoll = Math.max(
+        -TWO_HANDED_PROP_MAX_ROLL_RAD,
+        Math.min(TWO_HANDED_PROP_MAX_ROLL_RAD, frame.waddleRollRad * 0.35)
+      );
+      assert.ok(Math.abs(frame.layers.L16.rotation) > 0.01, 'Two-handed prop should tilt organically with stride');
+      assert.ok(
+        Math.abs(frame.layers.L16.rotation) <= TWO_HANDED_PROP_MAX_ROLL_RAD + 1e-6,
+        'Two-handed prop roll must clamp to ±6°'
+      );
+      assert.ok(Math.abs(frame.layers.L16.rotation - expectedRoll) < 1e-6);
+
+      // Depth order: front keeps L16 above L07b; rear (NW/NE) flips L16 behind L07b & L06
+      const idxProp = frame.drawOrder.indexOf('L16');
+      const idxUpper = frame.drawOrder.indexOf('L07b');
+      const idxTorso = frame.drawOrder.indexOf('L06');
+      if (dir === 'SE' || dir === 'SW') {
+        assert.ok(idxProp > idxUpper, `${dir}: front two-handed prop should render above L07b`);
+      } else {
+        assert.ok(idxProp < idxUpper && idxProp < idxTorso, `${dir}: rear two-handed prop must flip behind L06/L07b`);
+      }
+    }
+
+    // Extreme manual bodyRoll still clamps two-handed prop roll strictly to ±6°
+    const extremeRollPreset: CapsuleRigPreset = {
+      ...preset,
+      pose: { ...preset.pose, bodyRoll: 30 },
+    };
+    const extremeFrame = evaluateCapsuleRig(extremeRollPreset, 'Idle', 0, { direction: 'SE' });
+    assert.ok(
+      Math.abs(extremeFrame.layers.L16.rotation) <= TWO_HANDED_PROP_MAX_ROLL_RAD + 1e-6,
+      `Expected roll clamped to ±6° (${TWO_HANDED_PROP_MAX_ROLL_RAD}), got ${extremeFrame.layers.L16.rotation}`
+    );
+  }
+});
+
+test('Target look-at parallax blends lookTargetOffset with saccade gaze and clamps strictly inside head silhouette bounds', () => {
+  const barista = getPresetById('staff_clara');
+  const metrics = computeCapsuleMetrics(barista.proportions);
+
+  const neutral = evaluateCapsuleRig(barista, 'Idle', 0.4, { direction: 'SE' });
+  const lookRightUp = evaluateCapsuleRig(barista, 'Idle', 0.4, {
+    direction: 'SE',
+    lookTargetOffset: { x: 0.9, y: -0.7 },
+  });
+  const lookLeftDown = evaluateCapsuleRig(barista, 'Idle', 0.4, {
+    direction: 'SE',
+    lookTargetOffset: { x: -0.9, y: 0.7 },
+  });
+  const lookRightUpRepeat = evaluateCapsuleRig(barista, 'Idle', 0.4, {
+    direction: 'SE',
+    lookTargetOffset: { x: 0.9, y: -0.7 },
+  });
+
+  // Deterministic repeatability
+  assert.equal(lookRightUp.faceParallaxX, lookRightUpRepeat.faceParallaxX);
+  assert.equal(lookRightUp.faceParallaxY, lookRightUpRepeat.faceParallaxY);
+
+  // Directional tracking
+  assert.ok(lookRightUp.faceParallaxX > neutral.faceParallaxX + 2);
+  assert.ok(lookRightUp.faceParallaxY < neutral.faceParallaxY - 2);
+  assert.ok(lookLeftDown.faceParallaxX < neutral.faceParallaxX - 2);
+  assert.ok(lookLeftDown.faceParallaxY > neutral.faceParallaxY + 2);
+
+  // Silhouette safety under extreme offset + high parallax multiplier
+  const crankedPreset: CapsuleRigPreset = {
+    ...barista,
+    proportions: { ...barista.proportions, faceParallax: 2.0 },
+    pose: { ...barista.pose, headLookX: 1.0, headLookY: 1.0 },
+  };
+  const extremePos = evaluateCapsuleRig(crankedPreset, 'Idle', 1.7, {
+    direction: 'SE',
+    lookTargetOffset: { x: 1.0, y: 1.0 },
+  });
+  const extremeNeg = evaluateCapsuleRig(crankedPreset, 'Idle', 1.7, {
+    direction: 'SE',
+    lookTargetOffset: { x: -1.0, y: -1.0 },
+  });
+  const maxSafeEdge = metrics.cheekHalfW * 0.62 + 1e-4;
+  assert.ok(
+    Math.abs(extremePos.anchors.faceYawOffsetX + extremePos.faceParallaxX) <= maxSafeEdge,
+    'Extreme positive look-at must stay within cheek silhouette safe margin'
+  );
+  assert.ok(
+    Math.abs(extremeNeg.anchors.faceYawOffsetX + extremeNeg.faceParallaxX) <= maxSafeEdge,
+    'Extreme negative look-at must stay within cheek silhouette safe margin'
+  );
+});
+
+test('Directional turn anticipation queues ~120ms pre-turn squash dip before hop launch and subtle shoulderTwist overshoot', () => {
+  const barista: CapsuleRigPreset = {
+    ...getPresetById('staff_clara'),
+    expression: { ...DEFAULT_EXPRESSION, presetId: 'neutral_cozy', shoulderTwist: 0 },
+  };
+  const springs = createCapsuleSprings();
+  const restFrame = evaluateCapsuleRig(barista, 'Idle', 0, {
+    direction: 'SE',
+    springs,
+    staticPoseOnly: true,
+  });
+
+  // Verify quadrant turn sign helper
+  assert.equal(computeQuadrantTurnSign('SE', 'SW'), 1);
+  assert.equal(computeQuadrantTurnSign('SW', 'SE'), -1);
+
+  // Trigger a 90° clockwise turn impulse
+  applyCapsuleSpringImpulse(springs, 1.0, true, 1);
+  assert.equal(springs.turnAnticipationSec, TURN_ANTICIPATION_DURATION_SEC);
+  assert.equal(areCapsuleSpringsSettled(springs), false);
+
+  // Mid-anticipation (~60ms): squash dips via breathSqY, hop has NOT launched yet, shoulder coils negative
+  for (let i = 0; i < 4; i++) {
+    stepCapsuleSprings(springs, { hairTarget: 0, apronTarget: 0, crownTarget: 0 }, barista.physics, 0.015);
+  }
+  const midAnticFrame = evaluateCapsuleRig(barista, 'Idle', 0, {
+    direction: 'SW',
+    springs,
+    staticPoseOnly: true,
+  });
+  assert.equal(midAnticFrame.turnAnticipationActive, true);
+  assert.ok(
+    midAnticFrame.squashY < restFrame.squashY - 0.04,
+    `Expected pre-turn squash dip, rest=${restFrame.squashY}, midAntic=${midAnticFrame.squashY}`
+  );
+  assert.ok(midAnticFrame.hopY < 0.5, `Hop should wait until ~120ms anticipation finishes, got ${midAnticFrame.hopY}`);
+  assert.ok(midAnticFrame.shoulderTwist < -0.04, `Expected counter-twist wind-up, got ${midAnticFrame.shoulderTwist}`);
+
+  // Step past 120ms into launch & overshoot (~180ms total)
+  let peakHopY = 0;
+  let peakPositiveTwist = 0;
+  for (let i = 0; i < 12; i++) {
+    stepCapsuleSprings(springs, { hairTarget: 0, apronTarget: 0, crownTarget: 0 }, barista.physics, 0.016);
+    const f = evaluateCapsuleRig(barista, 'Idle', 0, {
+      direction: 'SW',
+      springs,
+      staticPoseOnly: true,
+    });
+    peakHopY = Math.max(peakHopY, f.hopY);
+    peakPositiveTwist = Math.max(peakPositiveTwist, f.shoulderTwist);
+  }
+  assert.ok(peakHopY > 4, `Expected hop launch after ~120ms anticipation, peakHopY=${peakHopY}`);
+  assert.ok(
+    peakPositiveTwist > 0.08,
+    `Expected positive shoulderTwist overshoot after turn release, got ${peakPositiveTwist}`
+  );
+
+  // Settle cleanly over 2 seconds
+  for (let i = 0; i < 140; i++) {
+    stepCapsuleSprings(springs, { hairTarget: 0, apronTarget: 0, crownTarget: 0 }, barista.physics, 0.016);
+  }
+  assert.equal(areCapsuleSpringsSettled(springs), true, 'Turn springs must damp cleanly to rest');
+});
+
+test('Outer-only thick outlines & default subtle white paper cutout on characters (SVG + runtime adapter)', () => {
+  // Canonical constants enforce soft inner seams and default subtle warm-white paper cutout
+  assert.equal(PAPER_CUTOUT_DEFAULT_ENABLED, true);
+  assert.equal(PAPER_CUTOUT_COLOR, '#FCFAF5');
+  assert.equal(PAPER_CUTOUT_COLOR_HEX, 0xfcfaf5);
+  assert.ok(PAPER_CUTOUT_RADIUS_PX >= 1.8 && PAPER_CUTOUT_RADIUS_PX <= 3.2);
+  assert.ok(INNER_SEAM_WIDTH_RATIO > 0.25 && INNER_SEAM_WIDTH_RATIO <= 0.55);
+  assert.ok(INNER_SEAM_ALPHA > 0.15 && INNER_SEAM_ALPHA <= 0.45);
+
+  const barista = getPresetById('staff_clara');
+  const framesByDir = {
+    NE: evaluateCapsuleRig(barista, 'Idle', 0, { direction: 'NE', staticPoseOnly: true }),
+    NW: evaluateCapsuleRig(barista, 'Idle', 0, { direction: 'NW', staticPoseOnly: true }),
+    SE: evaluateCapsuleRig(barista, 'Idle', 0, { direction: 'SE', staticPoseOnly: true }),
+    SW: evaluateCapsuleRig(barista, 'Idle', 0, { direction: 'SW', staticPoseOnly: true }),
+  };
+  const fullOpacity = Object.fromEntries(LAYER_MANIFEST.map((l) => [l.id, 1])) as Record<
+    (typeof LAYER_MANIFEST)[number]['id'],
+    number
+  >;
+  const svg = buildTurnaroundSvgMarkup({
+    preset: barista,
+    framesByDir,
+    hiddenLayers: new Set(),
+    soloLayers: new Set(),
+    layerOpacity: fullOpacity,
+  });
+
+  // Paper cutout filter is active by default in vector SVG export
+  assert.ok(svg.includes('data-paper-cutout="true"'), 'SVG export must enable subtle white paper cutout by default');
+  assert.ok(svg.includes('flood-color="#FCFAF5"'), 'SVG paper cutout filter must use subtle warm matte paper white');
+  assert.ok(svg.includes('feMorphology'), 'SVG paper cutout filter must dilate outer character silhouette');
+
+  // Interior garment seams (L07b/L07a) use soft stroke-opacity while outer silhouette stays opaque thick ink
+  assert.ok(
+    svg.includes(`stroke-opacity="${INNER_SEAM_ALPHA.toFixed(2)}"`),
+    'Inner garment seams must render with soft translucent seam opacity'
+  );
+
+  // Can still opt out explicitly when requested
+  const svgNoCutout = buildTurnaroundSvgMarkup({
+    preset: barista,
+    framesByDir,
+    hiddenLayers: new Set(),
+    soloLayers: new Set(),
+    layerOpacity: fullOpacity,
+    paperCutout: false,
+  });
+  assert.equal(svgNoCutout.includes('data-paper-cutout="true"'), false);
+
+  // Runtime adapter code defaults paper cutout ON with subtle #FCFAF5 edge
+  const adapterSource = buildStyle4AdapterSource();
+  assert.ok(adapterSource.includes('cardstock?.useStickerOutline ?? options.useStickerFilter ?? true'));
+  assert.ok(adapterSource.includes('#FCFAF5'));
+});
+
+test('Pixel-to-Vector converter traces deterministic Smooth Ligne Claire curves and Crisp polygons with inner cutout holes', () => {
+  // Build a 16x16 hollow ring (outer 10x10 block with 4x4 interior cutout hole)
+  const grid = createBlankPixels(16);
+  for (let y = 3; y <= 12; y++) {
+    for (let x = 3; x <= 12; x++) {
+      const isHole = x >= 6 && x <= 9 && y >= 6 && y <= 9;
+      if (!isHole) grid[y * 16 + x] = 1;
+    }
+  }
+  // Palette index 0 is transparent (''), index 1 is active fill
+  const palette = ['', '#D4603A'];
+
+  const crispA = tracePixelGridToVectors(grid, 16, palette, { mode: 'crisp', smoothness: 0 });
+  const crispB = tracePixelGridToVectors(grid, 16, palette, { mode: 'crisp', smoothness: 0 });
+  assert.deepStrictEqual(crispA, crispB, 'Crisp vector compilation must be 100% deterministic');
+  assert.equal(crispA.length, 1);
+  assert.equal(crispA[0].color, '#D4603A');
+  assert.equal(crispA[0].d.includes('Q'), false, 'Crisp mode must emit orthogonal polygons only');
+  assert.equal(
+    (crispA[0].d.match(/Z/g) ?? []).length,
+    2,
+    'Hollow ring must emit outer + inner cutout subpaths for evenodd winding'
+  );
+
+  const smooth = tracePixelGridToVectors(grid, 16, palette, { mode: 'smooth', smoothness: 0.72 });
+  assert.equal(smooth.length, 1);
+  assert.ok(smooth[0].d.includes('Q'), 'Smooth Ligne Claire mode must emit quadratic Bézier fillets');
+  assert.equal((smooth[0].d.match(/Z/g) ?? []).length, 2, 'Smooth mode must preserve inner cutout holes');
+});
+
+test('Asset Painter pixel ops, curated library, sets, JSON pack codec, and SVG/preset vector embedding work end-to-end', () => {
+  // 11 paintable wardrobe slots explicitly exclude face & props
+  assert.equal(PAINTABLE_SLOT_DEFS.length, 11);
+  assert.equal(isPaintableWardrobeSlot('garment'), true);
+  assert.equal(isPaintableWardrobeSlot('apron'), true);
+  assert.equal(isPaintableWardrobeSlot('headwear'), true);
+  assert.equal(isPaintableWardrobeSlot('face'), false);
+  assert.equal(isPaintableWardrobeSlot('mainProp'), false);
+  assert.equal(isPaintableWardrobeSlot('offHandProp'), false);
+
+  // Brush stroke with mirrorX + mask + flood fill + horizontal flip + resample + compact palette
+  const base = createBlankPixels(16);
+  const mask: boolean[] = new Array(16 * 16).fill(true);
+  mask[0] = false; // blocked corner
+  const stroked = paintBrushStroke(base, 16, 0, 0, 4, 4, 1, 1, true, mask);
+  assert.equal(stroked[0], 0, 'Mask lock must block painting outside silhouette');
+  assert.equal(stroked[4 * 16 + 4], 1);
+  assert.equal(stroked[4 * 16 + 11], 1, 'Mirror X must mirror stroke across horizontal midpoint');
+
+  const box = createBlankPixels(16);
+  for (let i = 4; i <= 11; i++) {
+    box[4 * 16 + i] = 1;
+    box[11 * 16 + i] = 1;
+    box[i * 16 + 4] = 1;
+    box[i * 16 + 11] = 1;
+  }
+  const filled = floodFillPixels(box, 16, 7, 7, 2);
+  assert.equal(filled[7 * 16 + 7], 2);
+  assert.equal(filled[1 * 16 + 1], 0, 'Flood fill must stop at enclosed border');
+
+  const flipped = flipPixelsHorizontal(stroked, 16);
+  assert.equal(flipped[4 * 16 + 11], stroked[4 * 16 + 4]);
+
+  const upscaled = resamplePixels(filled, 16, 24);
+  assert.equal(upscaled.length, 24 * 24);
+  assert.equal(upscaled[11 * 24 + 11], 2);
+
+  // Curated starter library & JSON pack round-trip
+  const lib = createDefaultPaintedAssetLibrary();
+  assert.ok(lib.pieces.length >= 4);
+  assert.ok(lib.sets.length >= 2);
+  for (const p of lib.pieces) {
+    assert.ok(p.frontVectors.length > 0, `Starter piece ${p.id} must have compiled vector front paths`);
+    assert.ok(p.backVectors.length > 0, `Starter piece ${p.id} must have compiled vector back paths`);
+  }
+
+  const compacted = compactPiecePalette({
+    ...lib.pieces[0],
+    palette: [...lib.pieces[0].palette, '#123456'],
+  });
+  assert.equal(compacted.palette.includes('#123456'), false, 'Unused colors should compact cleanly');
+
+  const packJson = buildPaintedAssetPackJson(lib);
+  const parsedPack = parsePaintedAssetPackJson(packJson);
+  assert.equal(parsedPack.pieces.length, lib.pieces.length);
+  assert.equal(parsedPack.sets.length, lib.sets.length);
+
+  // Standalone SVG export
+  const svgPiece = buildStandalonePieceSvg(lib.pieces[0], 'front');
+  assert.ok(svgPiece.includes('<svg') && svgPiece.includes('fill-rule="evenodd"'));
+
+  // Equip piece & set into wardrobe, round-trip via preset JSON, and verify SVG vector overlay emission
+  const barista = getPresetById('staff_clara');
+  const setPatch = buildEquipPaintedSetPatch(barista.wardrobe, lib.sets[0], lib);
+  const equippedWardrobe = sanitizeWardrobeConfig({ ...barista.wardrobe, ...setPatch });
+  assert.ok(equippedWardrobe.paintedPieces && Object.keys(equippedWardrobe.paintedPieces).length >= 2);
+
+  const singlePatch = buildEquipPaintedPiecePatch(equippedWardrobe, compilePieceVectors(lib.pieces[0]));
+  const withPiecePreset: CapsuleRigPreset = {
+    ...barista,
+    wardrobe: sanitizeWardrobeConfig({ ...equippedWardrobe, ...singlePatch }),
+  };
+
+  const fullOpacity = Object.fromEntries(LAYER_MANIFEST.map((l) => [l.id, 1])) as Record<
+    (typeof LAYER_MANIFEST)[number]['id'],
+    number
+  >;
+  const payload = buildCapsuleRigPresetPayload({
+    finish: withPiecePreset.finish,
+    proportions: withPiecePreset.proportions,
+    wardrobe: withPiecePreset.wardrobe,
+    physics: withPiecePreset.physics,
+    pose: withPiecePreset.pose,
+    expression: withPiecePreset.expression,
+    animPreset: 'Idle',
+    capturedKeyframes: [],
+    userLayerOrder: FRONT_AUTO_DEPTH_ORDER,
+    useManualOrderOverride: false,
+    hiddenLayers: new Set(),
+    soloLayers: new Set(),
+    layerOpacity: fullOpacity,
+  });
+  assert.ok(
+    payload.wardrobe.paintedAssetSnapshots && Object.keys(payload.wardrobe.paintedAssetSnapshots).length >= 1,
+    'Exported character JSON must embed paintedAssetSnapshots for standalone playback'
+  );
+  const parsedPresetData = parseCapsuleRigPresetJson(JSON.stringify(payload));
+  assert.ok(parsedPresetData.wardrobe.paintedPieces);
+  assert.ok(parsedPresetData.wardrobe.paintedAssetSnapshots);
+
+  const rehydratedPreset: CapsuleRigPreset = {
+    ...withPiecePreset,
+    wardrobe: parsedPresetData.wardrobe,
+  };
+  const framesByDir = {
+    NE: evaluateCapsuleRig(rehydratedPreset, 'Idle', 0, { direction: 'NE', staticPoseOnly: true }),
+    NW: evaluateCapsuleRig(rehydratedPreset, 'Idle', 0, { direction: 'NW', staticPoseOnly: true }),
+    SE: evaluateCapsuleRig(rehydratedPreset, 'Idle', 0, { direction: 'SE', staticPoseOnly: true }),
+    SW: evaluateCapsuleRig(rehydratedPreset, 'Idle', 0, { direction: 'SW', staticPoseOnly: true }),
+  };
+  const turnaroundSvg = buildTurnaroundSvgMarkup({
+    preset: rehydratedPreset,
+    framesByDir,
+    hiddenLayers: new Set(),
+    soloLayers: new Set(),
+    layerOpacity: fullOpacity,
+  });
+  assert.ok(
+    turnaroundSvg.includes('data-painted-slot='),
+    'Turnaround SVG export must emit true compiled vector overlay paths for painted wardrobe pieces'
+  );
+});
+
+
+
 
 

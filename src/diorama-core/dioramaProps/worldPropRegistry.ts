@@ -14,6 +14,8 @@ import {
   PROPS_BY_CATEGORY,
   SMART_PROP_CATALOG,
   createSmartProp,
+  getSmartPropFootprint,
+  getSmartPropOccupiedTiles,
   isCounterConnectable,
   isSplitSideStation,
   resolveArchetypeFrontOffset,
@@ -21,6 +23,7 @@ import {
   resolvePropInteractionNodes,
   resolvePropQueueStandoffTiles,
   resolvePropStandTile,
+  resolveSmartPropSeatAnchor,
   rotateGridOffset,
 } from '../dioramaSim/dioramaPlacement/smartPropCatalog';
 import type {
@@ -45,6 +48,8 @@ export {
   PROPS_BY_CATEGORY,
   SMART_PROP_CATALOG,
   createSmartProp,
+  getSmartPropFootprint,
+  getSmartPropOccupiedTiles,
   isCounterConnectable,
   isSplitSideStation,
   resolveArchetypeFrontOffset,
@@ -52,6 +57,7 @@ export {
   resolvePropInteractionNodes,
   resolvePropQueueStandoffTiles,
   resolvePropStandTile,
+  resolveSmartPropSeatAnchor,
   rotateGridOffset,
 };
 
@@ -67,7 +73,8 @@ export interface WorldPropDescriptor {
   readonly shortCode: string;
   readonly label: string;
   readonly category: SmartPropCategory;
-  readonly footprint: { readonly width: 1; readonly height: 1 };
+  readonly footprint: { readonly width: number; readonly height: number };
+  readonly seatLocalOffset?: { readonly x: number; readonly y: number; readonly z: number };
   readonly walkable: false;
   readonly connectsCounter: boolean;
   readonly interactionMode: PropInteractionMode;
@@ -92,8 +99,8 @@ const PROP_MATERIAL_BINDINGS: Record<SmartPropArchetypeId, readonly PropMaterial
   wash_sink: ['toe_kick', 'cream_panel', 'oak_dark', 'oak_top', 'espresso_metal', 'water_basin', 'brass_accent', 'ceramic_white'],
   bean_crate: ['oak_dark', 'oak_top', 'coffee_liquid'],
   keg: ['oak_dark', 'oak_top', 'espresso_metal', 'brass_accent', 'ceramic_white', 'coffee_liquid'],
-  break_nook: ['oak_dark', 'sage_fabric'],
-  lounge_seat: ['oak_dark', 'oak_top', 'terracotta_felt', 'ceramic_white'],
+  break_nook: ['oak_dark', 'oak_top', 'sage_fabric', 'terracotta_felt', 'ceramic_white'],
+  lounge_seat: ['oak_dark', 'oak_top', 'terracotta_felt', 'cream_panel', 'espresso_metal', 'prop_brass', 'ceramic_white'],
 };
 
 const PROP_EMITTER_PROFILES: Record<SmartPropArchetypeId, PropEmitterProfile> = {
@@ -123,7 +130,10 @@ function buildWorldPropDescriptor(id: SmartPropArchetypeId): WorldPropDescriptor
     shortCode: simDef.shortCode,
     label: simDef.label,
     category: simDef.category,
-    footprint: { width: 1, height: 1 },
+    footprint: simDef.footprint
+      ? { width: simDef.footprint.width, height: simDef.footprint.height }
+      : { width: 1, height: 1 },
+    ...(simDef.seatLocalOffset ? { seatLocalOffset: { ...simDef.seatLocalOffset } } : {}),
     walkable: false,
     connectsCounter: simDef.connectsCounter,
     interactionMode: simDef.interactionMode,

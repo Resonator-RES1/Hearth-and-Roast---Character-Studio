@@ -28,9 +28,12 @@ import {
 } from '../../shell/studioLighting';
 import {
   MIN_PROP_STRUCTURAL_GAUGE,
+  PROP_OUTER_INK_HALF_RADIUS,
   PropMeshCollector,
+  buildSmartProps3DMeshBatches,
   clampPropGaugeRadius,
 } from '../../diorama-core/dioramaProps/propFactory';
+import { STUDIO_STYLE_PRESET_LIST } from '../../diorama-core/dioramaStyles/stylePresets';
 import {
   ROOM_BLUEPRINT_SLOT_META,
   applySlotSwatchOverride,
@@ -48,6 +51,7 @@ import {
   dioramaArchitecture,
   dioramaGrid,
   dioramaMaterials,
+  dioramaPlacement,
   dioramaProps,
 } from '../../diorama-core';
 import type { CameraAngle, PlacedLot } from '../../diorama-core/dioramaSpatial/types';
@@ -1551,6 +1555,228 @@ test('Prop gauge floor, 8x8 tile footprint alignment, and shared Studio lighting
     );
   }
 });
+
+test('Bean-ergonomic multi-tile café seating geometry, 2-tile footprints, seat-to-table clearance, and Blueprint metadata', () => {
+  // 1. Curved elliptical & circular cradle shell + cupped mochi pouf primitives emit finite geometry + ink lines
+  const col = new PropMeshCollector();
+  col.addEllipticalCylinder('oak_dark', 0, 0, 0.0, 0.09, 0.78, 0.39, 0.76, 0.38, 0, 18, {
+    topMat: 'oak_top',
+    inkTop: true,
+    skipBottom: true,
+  });
+  col.addEllipticalArcWall(
+    'oak_dark',
+    0,
+    0,
+    0.1,
+    0.45,
+    0.70,
+    0.35,
+    0.82,
+    0.44,
+    0.71,
+    0.36,
+    0.83,
+    0.45,
+    -Math.PI,
+    0,
+    0,
+    12,
+    { topMat: 'oak_top', inkTop: true, skipBottom: true }
+  );
+  col.addEllipticalCushionPouf('terracotta_felt', 0, 0, 0.08, 0.2, 0.72, 0.36, 0, 16, {
+    inkRim: true,
+    dipCenter: 0.055,
+  });
+  const primCompiled = col.finalize();
+  assert.ok(primCompiled.totalTriangles >= 180, 'Expected sculpted curved elliptical arc + pouf geometry');
+  assert.ok(
+    primCompiled.inkOuterBatch && primCompiled.inkOuterBatch.triangleCount > 0,
+    'Expected thick 3D outer silhouette ribbon along curved cradle exterior'
+  );
+  assert.ok(
+    primCompiled.softSeamLines.segmentCount >= 24,
+    'Expected soft inner seams for inner cradle rim & mochi cushion basin'
+  );
+  assert.ok(
+    primCompiled.inkLines.segmentCount + primCompiled.softSeamLines.segmentCount >= 40,
+    'Expected combined outer contour + soft seam espresso ink segments'
+  );
+  for (const batch of primCompiled.batches) {
+    for (let i = 0; i < batch.positions.length; i++) {
+      assert.ok(Number.isFinite(batch.positions[i]), 'All vertex coordinates must be finite');
+    }
+  }
+
+  // 2. lounge_seat (2x2: 2-tile chair + 2-tile table) & break_nook (2x1) compile cleanly across all 4 rotations
+  for (const archetypeId of ['lounge_seat', 'break_nook'] as const) {
+    const expectedTileCount = archetypeId === 'lounge_seat' ? 4 : 2;
+    for (const rot of [0, 1, 2, 3] as const) {
+      const prop = dioramaPlacement.createSmartProp(
+        `test-${archetypeId}-${rot}`,
+        archetypeId,
+        'lot-1',
+        { x: 0, y: 0 },
+        { rotation: rot }
+      );
+      const fp = dioramaPlacement.getSmartPropFootprint(archetypeId, rot);
+      const occupied = dioramaPlacement.getSmartPropOccupiedTiles(prop);
+      assert.equal(occupied.length, expectedTileCount, `${archetypeId} rot=${rot} tile count`);
+      if (archetypeId === 'lounge_seat') {
+        assert.deepEqual(fp, { width: 2, height: 2 });
+      } else {
+        assert.deepEqual(fp, rot === 1 || rot === 3 ? { width: 1, height: 2 } : { width: 2, height: 1 });
+      }
+
+      // Stand tile must stay strictly outside all occupied multi-tile cells across all 4 rotations
+      const standRole = archetypeId === 'lounge_seat' ? 'patron' : 'barista';
+      const stand = dioramaPlacement.resolvePropStandTile(prop, standRole);
+      assert.ok(
+        !occupied.some((t) => t.x === stand.x && t.y === stand.y),
+        `${archetypeId} rot=${rot} stand tile (${stand.x},${stand.y}) overlaps occupied footprint`
+      );
+
+      const compiled = buildSmartProps3DMeshBatches([prop], new Map());
+      assert.ok(compiled.totalTriangles > 150, `${archetypeId} rot=${rot} should compile sculpted meshes`);
+      assert.ok(compiled.inkLines.segmentCount > 30, `${archetypeId} rot=${rot} should emit espresso ink lines`);
+
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      for (const batch of compiled.batches) {
+        for (let i = 0; i < batch.positions.length; i += 3) {
+          const x = batch.positions[i];
+          const y = batch.positions[i + 1];
+          const z = batch.positions[i + 2];
+          assert.ok(Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z));
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+          if (z < minZ) minZ = z;
+          if (z > maxZ) maxZ = z;
+        }
+      }
+      assert.ok(minY >= -1e-4 && minY <= 0.02, `${archetypeId} must be grounded at floor y=0 (got ${minY})`);
+      assert.ok(maxY < 0.72, `${archetypeId} must stay low for bean ergonomics (got maxY=${maxY})`);
+      // Geometry must remain inside its rotated multi-tile footprint and fill the generous 2-tile span
+      assert.ok(minX >= -0.02 && maxX <= fp.width + 0.02, `${archetypeId} X bounds [${minX}, ${maxX}] outside [0, ${fp.width}]`);
+      assert.ok(minZ >= -0.02 && maxZ <= fp.height + 0.02, `${archetypeId} Y bounds [${minZ}, ${maxZ}] outside [0, ${fp.height}]`);
+      const spanLong = Math.max(maxX - minX, maxZ - minZ);
+      assert.ok(spanLong >= 1.55, `${archetypeId} rot=${rot} should span wide 2-tile width (>=1.55T, got ${spanLong})`);
+
+      // For lounge_seat, verify chair seat anchor & table_center slot stay separated by > 1.0T across rotations
+      if (archetypeId === 'lounge_seat') {
+        const seatAnchor = dioramaPlacement.resolveSmartPropSeatAnchor(prop);
+        assert.ok(seatAnchor, 'lounge_seat must expose a resolved seat anchor');
+        const slots = dioramaPlacement.collectAllSurfaceSlots([prop], []);
+        const tableSlot = slots.find((s) => s.slotId === 'table_center');
+        assert.ok(tableSlot, 'lounge_seat must expose table_center surface slot');
+        assert.equal(tableSlot.elevationZ, 0.58);
+        const seatToTableDist = Math.hypot(
+          tableSlot.worldX - seatAnchor.worldX,
+          tableSlot.worldY - seatAnchor.worldY
+        );
+        assert.ok(
+          seatToTableDist >= 1.05,
+          `lounge_seat rot=${rot} seat-to-table center separation must be >=1.05T (got ${seatToTableDist})`
+        );
+      }
+    }
+  }
+
+  // 3. Surface slots & catalog footprints match 2x2 lounge_seat, 2x1 break_nook, and 2x1 Cozy Bean Nest Pod
+  const loungeSlots = dioramaPlacement.SMART_PROP_SURFACE_SLOTS.lounge_seat;
+  assert.ok(loungeSlots && loungeSlots[0].slotId === 'table_center');
+  assert.equal(loungeSlots[0].elevationZ, 0.58);
+
+  const nestEntry = dioramaPlacement.DECOR_PROP_CATALOG.bistro_chair_cushion;
+  assert.equal(nestEntry.name, 'Cozy Bean Nest Pod');
+  assert.equal(nestEntry.shortLabel, 'Bean Nest');
+  assert.deepEqual(nestEntry.footprint, { width: 2, height: 1 });
+  assert.ok(nestEntry.surfaceSlots && nestEntry.surfaceSlots[0].slotId === 'chair_cushion');
+  assert.equal(nestEntry.surfaceSlots[0].elevationZ, 0.33);
+
+  // 4. Unified catalog & Props Workbench specimen inputs center rotated multi-tile footprints accurately
+  const catalog = buildUnifiedPropCatalog();
+  const loungeItem = catalog.find((i) => i.id === 'lounge_seat')!;
+  const nestItem = catalog.find((i) => i.id === 'bistro_chair_cushion')!;
+  assert.deepEqual(loungeItem.footprint, { width: 2, height: 2 });
+  assert.deepEqual(nestItem.footprint, { width: 2, height: 1 });
+
+  const loungeStage = buildPropSpecimenInputs(loungeItem, 'indoor', 0);
+  assert.deepEqual(loungeStage.effectiveFootprint, { width: 2, height: 2 });
+  assert.equal(loungeStage.cameraFocusWorld.wx, 1);
+  assert.equal(loungeStage.cameraFocusWorld.wy, 1);
+
+  const nestStageRot1 = buildPropSpecimenInputs(nestItem, 'indoor', 1);
+  assert.deepEqual(nestStageRot1.effectiveFootprint, { width: 1, height: 2 });
+  assert.equal(nestStageRot1.cameraFocusWorld.wx, 0.5);
+  assert.equal(nestStageRot1.cameraFocusWorld.wy, 1);
+
+  // 5. Tailored Blueprint Exploded-View slot metadata for all three bean seating assets
+  const loungeBp = resolvePropBlueprintSlots('lounge_seat', ['oak_dark', 'terracotta_felt', 'cream_panel'], {});
+  assert.ok(loungeBp.some((s) => s.label === 'Terracotta Mochi Pouf'));
+  assert.ok(loungeBp.some((s) => s.label === 'Crescent Back Bolster'));
+
+  const nestBp = resolvePropBlueprintSlots('bistro_chair_cushion', ['oak_dark', 'terracotta_felt', 'cream_panel'], {});
+  assert.ok(nestBp.some((s) => s.label === 'Cupped Mochi Cushion'));
+  assert.ok(nestBp.some((s) => s.label === 'Wrap-Around Bolster'));
+
+  const breakBp = resolvePropBlueprintSlots('break_nook', ['oak_dark', 'sage_fabric', 'terracotta_felt'], {});
+  assert.ok(breakBp.some((s) => s.label === 'Twin Sage Mochi Poufs'));
+});
+
+test('Outer-only thick outlines & soft inner seams contract across style presets, buildings, and 3D props', () => {
+  // 1. Every studio art style preset enforces outer-only heavy contours and soft inner seams
+  for (const preset of STUDIO_STYLE_PRESET_LIST) {
+    assert.equal(preset.outerContourOnlyHeavy, true, `${preset.id} must enforce outerContourOnlyHeavy`);
+    assert.ok(
+      preset.innerSeamOpacity >= 0.15 && preset.innerSeamOpacity <= 0.35,
+      `${preset.id} innerSeamOpacity must stay subtle (got ${preset.innerSeamOpacity})`
+    );
+    assert.ok(
+      preset.innerSeamThicknessRatio > 0.2 && preset.innerSeamThicknessRatio <= 0.45,
+      `${preset.id} innerSeamThicknessRatio must be slim (got ${preset.innerSeamThicknessRatio})`
+    );
+    assert.ok(
+      preset.textureSeamScale <= 0.55,
+      `${preset.id} textureSeamScale must soften painted surface seams (got ${preset.textureSeamScale})`
+    );
+  }
+
+  // 2. Building Tier 2 interior seams are distinctly thinner than Tier 1 exterior silhouettes
+  assert.ok(
+    dioramaArchitecture.INK_MEDIUM_HALF_RADIUS < dioramaArchitecture.INK_HEAVY_HALF_RADIUS * 0.4,
+    'Interior structural seams (Tier 2) must be significantly slimmer than outer building silhouettes (Tier 1)'
+  );
+
+  // 3. Prop collector separates thick outer silhouette ribbons from soft interior seams
+  assert.ok(PROP_OUTER_INK_HALF_RADIUS > 0.005 && PROP_OUTER_INK_HALF_RADIUS < 0.015);
+  const col = new PropMeshCollector();
+  col.addBox('oak_dark', 0, 0, 0, 1, 1, 1, { inkTop: true, inkVerts: true, inkTier: 'outer' });
+  col.addBox('cream_panel', 0.2, 0.2, 1.0, 0.8, 0.8, 1.2, { inkTop: true, inkTier: 'seam' });
+  const compiled = col.finalize();
+  assert.ok(compiled.inkOuterBatch && compiled.inkOuterBatch.triangleCount === 8 * 8);
+  assert.equal(compiled.inkLines.segmentCount, 8);
+  assert.equal(compiled.softSeamLines.segmentCount, 4);
+
+  // 4. SmartProp compilation produces both thick outer silhouette ribbons and soft interior seams
+  const coffee = dioramaPlacement.createSmartProp('test-coffee', 'coffee_block', 'lot-1', { x: 0, y: 0 });
+  const coffeeCompiled = buildSmartProps3DMeshBatches([coffee], new Map());
+  assert.ok(
+    coffeeCompiled.inkOuterBatch && coffeeCompiled.inkOuterBatch.triangleCount > 0,
+    'SmartProps must emit thick 3D outer silhouette ribbons'
+  );
+  assert.ok(
+    coffeeCompiled.softSeamLines.segmentCount > 0,
+    'SmartProps must route interior details (drip trays, gauges, hoppers, cup rims) to softSeamLines'
+  );
+});
+
 
 
 

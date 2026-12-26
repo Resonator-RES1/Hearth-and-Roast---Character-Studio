@@ -1,6 +1,9 @@
 export {
   clamp,
   type Direction4,
+  type StudioHubRecentItem,
+  type StudioHubStatItem,
+  type StudioHubSummary,
   type StudioRouteId,
   type StudioWorkbenchId,
 } from './types';

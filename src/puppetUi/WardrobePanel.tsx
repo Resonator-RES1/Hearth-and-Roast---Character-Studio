@@ -8,10 +8,10 @@ import {
   Eraser,
   Footprints,
   Glasses,
-  LayoutGrid,
   Paintbrush,
   Palette,
   Plus,
+  RotateCcw,
   Scissors,
   Search,
   Shirt,
@@ -30,7 +30,7 @@ import {
   BOTTOM_STYLES,
   CAST_PRESET_GROUPS,
   CAST_PRESETS,
-  COLOR_MEDIUMS,
+  DEFAULT_PROPORTIONS,
   EYEWEAR_STYLES,
   FACE_STYLES,
   FOOTWEAR_STYLES,
@@ -47,33 +47,46 @@ import {
   WARDROBE_CATEGORIES,
   WOOL_BASE_SWATCHES,
 } from '../puppetEngine/constants';
+import {
+  buildEquipPaintedPiecePatch,
+  buildEquipPaintedSetPatch,
+  isPaintableWardrobeSlot,
+  loadPaintedAssetLibrary,
+  subscribePaintedAssetLibrary,
+} from '../puppetEngine/paintedAssets';
 import { StudioSlider } from '../shell';
 import type {
   BodyArchetypeId,
+  CapsuleProportionsConfig,
   CapsuleRigPreset,
   CapsuleWardrobeConfig,
-  ColorMediumId,
+  PaintableWardrobeSlotId,
+  PaintedAssetLibraryState,
   StyleOptionDef,
   SwatchPaletteId,
   VectorPatternId,
   WardrobeCategoryId,
   WardrobeSlotId,
 } from '../puppetEngine/types';
+import type { PainterLaunchTarget } from './assetPainter';
 
 interface WardrobePanelProps {
   selectedSlotId: WardrobeSlotId;
   onSelectSlot: (slotId: WardrobeSlotId) => void;
   wardrobe: CapsuleWardrobeConfig;
   onUpdateWardrobe: (patch: Partial<CapsuleWardrobeConfig>) => void;
+  proportions: CapsuleProportionsConfig;
+  onUpdateProportions: (patch: Partial<CapsuleProportionsConfig>) => void;
+  onResetProportions: () => void;
   onSelectBodyArchetype: (id: BodyArchetypeId) => void;
   activePresetId: string | null;
   customPresets: CapsuleRigPreset[];
   onApplyPreset: (preset: CapsuleRigPreset) => void;
   onStripAll: () => void;
   onRandomizeLook?: () => void;
-  onOpenCatalog?: () => void;
   onSaveCustomPreset: (name: string) => void;
   onDeleteCustomPreset: (id: string) => void;
+  onOpenInPainter?: (target: PainterLaunchTarget) => void;
 }
 
 const CATEGORY_TABS: {
@@ -328,15 +341,18 @@ export const WardrobePanel = React.memo(function WardrobePanel({
   onSelectSlot,
   wardrobe,
   onUpdateWardrobe,
+  proportions,
+  onUpdateProportions,
+  onResetProportions,
   onSelectBodyArchetype,
   activePresetId,
   customPresets,
   onApplyPreset,
   onStripAll,
   onRandomizeLook,
-  onOpenCatalog,
   onSaveCustomPreset,
   onDeleteCustomPreset,
+  onOpenInPainter,
 }: WardrobePanelProps) {
   const [category, setCategory] = useState<WardrobeCategoryId>('UPPER');
   const [showSavePreset, setShowSavePreset] = useState(false);
@@ -345,6 +361,13 @@ export const WardrobePanel = React.memo(function WardrobePanel({
   const [styleSearch, setStyleSearch] = useState('');
   const [activePaletteId, setActivePaletteId] = useState<SwatchPaletteId>('roast_and_glow');
   const [dyeChannel, setDyeChannel] = useState<'primary' | 'accent'>('primary');
+  const [paintedLibrary, setPaintedLibrary] = useState<PaintedAssetLibraryState>(() =>
+    loadPaintedAssetLibrary()
+  );
+
+  useEffect(() => {
+    return subscribePaintedAssetLibrary(setPaintedLibrary);
+  }, []);
 
   useEffect(() => {
     setStyleSearch('');
@@ -366,9 +389,6 @@ export const WardrobePanel = React.memo(function WardrobePanel({
 
   const activeCategory = currentCategoryDef.id;
   const slotMeta = getSlotMeta(selectedSlotId, wardrobe);
-  const activeMedium: ColorMediumId = wardrobe.colorMedium ?? 'felted_wool';
-  const activeMediumDef =
-    COLOR_MEDIUMS.find((m) => m.id === activeMedium) ?? COLOR_MEDIUMS[0];
 
   const activePalette = useMemo(
     () => ARTIST_COLOR_PALETTES.find((p) => p.id === activePaletteId) ?? ARTIST_COLOR_PALETTES[0],
@@ -430,37 +450,40 @@ export const WardrobePanel = React.memo(function WardrobePanel({
     return null;
   }, [activeColorHex]);
 
+  const paintableSlotId: PaintableWardrobeSlotId | null = isPaintableWardrobeSlot(selectedSlotId)
+    ? selectedSlotId
+    : null;
+  const activePaintedPieceId = paintableSlotId
+    ? wardrobe.paintedPieces?.[paintableSlotId]
+    : undefined;
+  const slotPaintedPieces = useMemo(() => {
+    if (!paintableSlotId) return [];
+    const matching = paintedLibrary.pieces.filter((p) => p.slotId === paintableSlotId);
+    const currentStyle = slotMeta.styleValue;
+    return matching.sort((a, b) => {
+      const aMatch = a.baseStyleId === currentStyle ? 0 : 1;
+      const bMatch = b.baseStyleId === currentStyle ? 0 : 1;
+      if (aMatch !== bMatch) return aMatch - bMatch;
+      return b.updatedAt - a.updatedAt;
+    });
+  }, [paintableSlotId, paintedLibrary.pieces, slotMeta.styleValue]);
+
+  const clearPaintedForSlot = (slot: PaintableWardrobeSlotId) => {
+    const nextPainted = { ...(wardrobe.paintedPieces ?? {}) };
+    delete nextPainted[slot];
+    const nextSnapshots = { ...(wardrobe.paintedAssetSnapshots ?? {}) };
+    const activeId = wardrobe.paintedPieces?.[slot];
+    if (activeId && !Object.values(nextPainted).includes(activeId)) {
+      delete nextSnapshots[activeId];
+    }
+    onUpdateWardrobe({
+      paintedPieces: nextPainted,
+      paintedAssetSnapshots: nextSnapshots,
+    });
+  };
+
   return (
     <div className="flex flex-col h-full min-h-0 bg-[#131D1E]">
-      {/* Unified Customize header with Wardrobe / Catalog mode switch */}
-      {onOpenCatalog && (
-        <div className="shrink-0 px-4 pt-3 pb-2.5 border-b border-white/[0.07]">
-          <div
-            role="tablist"
-            aria-label="Customize mode"
-            className="grid grid-cols-2 gap-1 p-1 rounded-lg bg-[#0B1213] border border-white/[0.06]"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected="true"
-              className="py-1.5 px-2 rounded-md bg-[#1D2E30] text-xs font-medium text-[#F7F1E5] whitespace-nowrap"
-            >
-              Wardrobe
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected="false"
-              onClick={onOpenCatalog}
-              className="flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md text-xs font-medium text-[#F7F1E5]/55 hover:text-[#F7F1E5] transition-colors whitespace-nowrap"
-            >
-              <LayoutGrid className="w-3.5 h-3.5 shrink-0" />
-              Catalog
-            </button>
-          </div>
-        </div>
-      )}
       <div className="flex-1 overflow-y-auto studio-scroll p-4 space-y-5">
         {/* 1. HEARTH & ROAST CAST PRESETS */}
         <section className="space-y-2.5">
@@ -585,61 +608,73 @@ export const WardrobePanel = React.memo(function WardrobePanel({
               </div>
             ))}
           </div>
+
+          {paintedLibrary.sets.length > 0 && (
+            <div className="pt-2.5 border-t border-white/[0.06] space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] font-semibold uppercase tracking-wider text-[#F7F1E5]/50 px-0.5">
+                <span>Handcrafted Painted Sets</span>
+                <span className="font-mono tabular-nums">{paintedLibrary.sets.length}</span>
+              </div>
+              <div className="grid grid-cols-2 gap-1.5">
+                {paintedLibrary.sets.map((set) => {
+                  const pieceColors = set.pieceIds
+                    .slice(0, 3)
+                    .map((id) => paintedLibrary.pieces.find((p) => p.id === id)?.baseTintHex)
+                    .filter((hex): hex is string => Boolean(hex));
+                  return (
+                    <button
+                      key={set.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateWardrobe(buildEquipPaintedSetPatch(wardrobe, set, paintedLibrary))
+                      }
+                      title={`Equip handcrafted set “${set.name}” (${set.pieceIds.length} pieces)`}
+                      className="flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-lg border border-white/[0.07] bg-[#0E1617]/70 hover:bg-[#192627] hover:border-[#D4603A]/55 text-left transition-colors cursor-pointer min-w-0"
+                    >
+                      <span className="flex items-center gap-1.5 min-w-0">
+                        <span className="flex items-center -space-x-1 shrink-0">
+                          {(pieceColors.length > 0 ? pieceColors : ['#D4603A']).map((hex, i) => (
+                            <span
+                              key={`${set.id}-dot-${i}`}
+                              className="w-2.5 h-2.5 rounded-full border border-[#0E1617]"
+                              style={{ backgroundColor: hex }}
+                            />
+                          ))}
+                        </span>
+                        <span className="text-xs font-medium text-[#F7F1E5]/85 truncate">
+                          {set.name}
+                        </span>
+                      </span>
+                      <span className="text-[10px] font-mono tabular-nums text-[#F7F1E5]/45 shrink-0">
+                        {set.pieceIds.length}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
-        {/* 2. ARTISTIC COLOR MEDIUM & WOOL BASE TRAY */}
+        {/* 2. COLLAPSIBLE PROPORTIONS, BASE & INK DRAWER */}
         <section className="pt-4 border-t border-white/[0.07] space-y-3">
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="flex items-center gap-1.5 font-medium text-[#F7F1E5]/85">
-                <Paintbrush className="w-3.5 h-3.5 text-[#52B3A6]" />
-                Artistic Medium
-              </span>
-              <span className="text-[11px] text-[#F7F1E5]/55 truncate">
-                {activeMediumDef.label}
-              </span>
-            </div>
-            <div
-              role="group"
-              aria-label="Character color medium"
-              className="grid grid-cols-5 gap-1 p-1 rounded-lg bg-[#0E1617] border border-white/[0.06]"
-            >
-              {COLOR_MEDIUMS.map((m) => {
-                const active = activeMedium === m.id;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    title={`${m.label} — ${m.desc}`}
-                    onClick={() => onUpdateWardrobe({ colorMedium: m.id })}
-                    className={`py-1.5 px-1 rounded-md text-[11px] font-medium whitespace-nowrap transition-colors ${
-                      active
-                        ? 'bg-[#1D2E30] text-[#F7F1E5]'
-                        : 'text-[#F7F1E5]/55 hover:text-[#F7F1E5]'
-                    }`}
-                  >
-                    {m.shortLabel}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
           <button
             type="button"
             onClick={() => setShowWoolTray((v) => !v)}
-            className="w-full flex items-center justify-between gap-2 text-left py-1 text-xs font-medium text-[#F7F1E5]/80 hover:text-[#F7F1E5] transition-colors"
+            className="w-full flex items-center justify-between gap-2 text-left py-1 text-xs font-medium text-[#F7F1E5]/85 hover:text-[#F7F1E5] transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-2">
               <Palette className="w-3.5 h-3.5 text-[#52B3A6]" />
-              Wool Base &amp; Outline Ink
+              Proportions, Base &amp; Ink
             </span>
             <span className="flex items-center gap-2 text-[11px] text-[#F7F1E5]/50">
               <span
                 className="w-3.5 h-3.5 rounded-full border border-white/25"
                 style={{ backgroundColor: wardrobe.woolBaseHex }}
               />
-              <span className="font-mono tabular-nums">{wardrobe.inkWidth.toFixed(1)}px</span>
+              <span className="font-mono tabular-nums">
+                {proportions.capsuleHeight.toFixed(2)}H · {wardrobe.inkWidth.toFixed(1)}px
+              </span>
               {showWoolTray ? (
                 <ChevronDown className="w-3.5 h-3.5" />
               ) : (
@@ -649,7 +684,7 @@ export const WardrobePanel = React.memo(function WardrobePanel({
           </button>
 
           {showWoolTray && (
-            <div className="space-y-3.5 pt-1">
+            <div className="space-y-4 pt-1">
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] text-[#F7F1E5]/60">
                   <span>Wool Base Tone</span>
@@ -710,6 +745,125 @@ export const WardrobePanel = React.memo(function WardrobePanel({
                   step={0.1}
                   formatValue={(v) => `${v.toFixed(1)}px`}
                   onChange={(v) => onUpdateWardrobe({ inkWidth: v })}
+                  compact
+                />
+              </div>
+
+              {/* Capsule Proportions */}
+              <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-[#F7F1E5]/60">
+                    Capsule Proportions
+                  </span>
+                  <button
+                    type="button"
+                    onClick={onResetProportions}
+                    className="inline-flex items-center gap-1 text-[10.5px] font-medium text-[#7DD4C8] hover:underline cursor-pointer"
+                  >
+                    <RotateCcw className="w-3 h-3" />
+                    Reset
+                  </button>
+                </div>
+
+                <StudioSlider
+                  label="Capsule Height"
+                  value={proportions.capsuleHeight}
+                  defaultValue={DEFAULT_PROPORTIONS.capsuleHeight}
+                  min={1.15}
+                  max={1.45}
+                  step={0.01}
+                  formatValue={(v) => `${v.toFixed(2)}H`}
+                  onChange={(v) => onUpdateProportions({ capsuleHeight: v })}
+                  compact
+                />
+                <StudioSlider
+                  label="Capsule Width"
+                  value={proportions.capsuleWidth}
+                  defaultValue={DEFAULT_PROPORTIONS.capsuleWidth}
+                  min={0.82}
+                  max={1.24}
+                  step={0.01}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateProportions({ capsuleWidth: v })}
+                  tone="warm"
+                  compact
+                />
+                <StudioSlider
+                  label="Head Scale"
+                  value={proportions.headScale}
+                  defaultValue={DEFAULT_PROPORTIONS.headScale}
+                  min={0.85}
+                  max={1.15}
+                  step={0.01}
+                  formatValue={(v) => `${v.toFixed(2)}x`}
+                  onChange={(v) => onUpdateProportions({ headScale: v })}
+                  compact
+                />
+                <StudioSlider
+                  label="Cheek Plushness"
+                  value={proportions.cheekPlushness}
+                  defaultValue={DEFAULT_PROPORTIONS.cheekPlushness}
+                  min={0}
+                  max={1}
+                  step={0.02}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateProportions({ cheekPlushness: v })}
+                  tone="warm"
+                  compact
+                />
+                <StudioSlider
+                  label="Neck Sink"
+                  value={proportions.neckSink}
+                  defaultValue={DEFAULT_PROPORTIONS.neckSink}
+                  min={-4}
+                  max={4}
+                  step={0.5}
+                  formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}px`}
+                  onChange={(v) => onUpdateProportions({ neckSink: v })}
+                  compact
+                />
+                <StudioSlider
+                  label="Nub Arm Length"
+                  value={proportions.nubArmLength}
+                  defaultValue={DEFAULT_PROPORTIONS.nubArmLength}
+                  min={0.75}
+                  max={1.3}
+                  step={0.01}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateProportions({ nubArmLength: v })}
+                  compact
+                />
+                <StudioSlider
+                  label="Arm Rest Splay"
+                  value={proportions.armRestSplay}
+                  defaultValue={DEFAULT_PROPORTIONS.armRestSplay}
+                  min={-14}
+                  max={26}
+                  step={0.5}
+                  formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
+                  onChange={(v) => onUpdateProportions({ armRestSplay: v })}
+                  compact
+                />
+                <StudioSlider
+                  label="Stub Feet Scale"
+                  value={proportions.stubFeetScale}
+                  defaultValue={DEFAULT_PROPORTIONS.stubFeetScale}
+                  min={0.75}
+                  max={1.3}
+                  step={0.01}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateProportions({ stubFeetScale: v })}
+                  compact
+                />
+                <StudioSlider
+                  label="Stance Width"
+                  value={proportions.stanceWidth}
+                  defaultValue={DEFAULT_PROPORTIONS.stanceWidth}
+                  min={0.75}
+                  max={1.3}
+                  step={0.01}
+                  formatValue={(v) => `${Math.round(v * 100)}%`}
+                  onChange={(v) => onUpdateProportions({ stanceWidth: v })}
                   compact
                 />
               </div>
@@ -786,9 +940,17 @@ export const WardrobePanel = React.memo(function WardrobePanel({
                         type="button"
                         aria-label={`Remove ${slot.label}`}
                         title={`Clear ${slot.label}`}
-                        onClick={() =>
-                          onUpdateWardrobe({ [meta.styleKey!]: 'none' } as Partial<CapsuleWardrobeConfig>)
-                        }
+                        onClick={() => {
+                          const patch: Partial<CapsuleWardrobeConfig> = {
+                            [meta.styleKey!]: 'none',
+                          };
+                          if (isPaintableWardrobeSlot(slot.id) && wardrobe.paintedPieces?.[slot.id]) {
+                            const nextPainted = { ...(wardrobe.paintedPieces ?? {}) };
+                            delete nextPainted[slot.id];
+                            patch.paintedPieces = nextPainted;
+                          }
+                          onUpdateWardrobe(patch);
+                        }}
                         className="p-1 rounded text-[#F7F1E5]/40 hover:text-[#F29A7C] hover:bg-white/5 shrink-0"
                       >
                         <X className="w-3 h-3" />
@@ -930,6 +1092,101 @@ export const WardrobePanel = React.memo(function WardrobePanel({
             </div>
           )}
 
+          {/* 5B. HANDCRAFTED VECTOR DESIGNS (Live-synced from Asset Maker) */}
+          {paintableSlotId && (
+            <div
+              className="space-y-2 pt-3 border-t border-white/[0.07]"
+              data-testid="wardrobe-painted-designs"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#F7F1E5]/70">
+                  Handcrafted Designs · {slotPaintedPieces.length}
+                </span>
+                {onOpenInPainter && (
+                  <button
+                    type="button"
+                    data-testid="paint-this-piece-btn"
+                    onClick={() =>
+                      onOpenInPainter({
+                        slotId: paintableSlotId,
+                        baseStyleId:
+                          slotMeta.styleValue && slotMeta.styleValue !== 'none'
+                            ? slotMeta.styleValue
+                            : undefined,
+                        pieceId: activePaintedPieceId,
+                        baseTintHex: slotMeta.swatchHex,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-[#D4603A]/55 bg-[#D4603A]/15 hover:bg-[#D4603A]/25 text-[11px] font-semibold text-[#F7C6A3] transition-colors whitespace-nowrap cursor-pointer"
+                  >
+                    <Paintbrush className="w-3 h-3 shrink-0" />
+                    <span>{activePaintedPieceId ? 'Edit in Painter' : 'Paint This Piece'}</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 gap-1.5">
+                {activePaintedPieceId && (
+                  <button
+                    type="button"
+                    onClick={() => clearPaintedForSlot(paintableSlotId)}
+                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border border-white/[0.08] bg-[#0E1617]/70 hover:bg-[#192627] text-xs text-[#F7F1E5]/75 hover:text-[#F7F1E5] transition-colors cursor-pointer"
+                  >
+                    <span>Standard Vector (Clear Painted Overlay)</span>
+                    <X className="w-3.5 h-3.5 text-[#F7F1E5]/45 shrink-0" />
+                  </button>
+                )}
+
+                {slotPaintedPieces.length > 0 ? (
+                  <div className="grid grid-cols-2 gap-1.5 max-h-40 overflow-y-auto studio-scroll pr-0.5">
+                    {slotPaintedPieces.map((piece) => {
+                      const isEquipped = activePaintedPieceId === piece.id;
+                      return (
+                        <button
+                          key={piece.id}
+                          type="button"
+                          onClick={() =>
+                            onUpdateWardrobe(buildEquipPaintedPiecePatch(wardrobe, piece))
+                          }
+                          title={`${piece.name} · ${piece.resolution}×${piece.resolution} ${piece.vectorize.mode}`}
+                          className={`flex flex-col items-start gap-1 px-2.5 py-2 rounded-lg border text-left transition-colors cursor-pointer min-w-0 ${
+                            isEquipped
+                              ? 'bg-[#D4603A]/18 border-[#D4603A]/75 text-[#F7F1E5]'
+                              : 'bg-[#0E1617]/75 border-white/[0.07] text-[#F7F1E5]/80 hover:bg-[#192627] hover:border-white/15'
+                          }`}
+                        >
+                          <span className="w-full flex items-center justify-between gap-1.5 min-w-0">
+                            <span className="text-xs font-medium truncate">{piece.name}</span>
+                            {isEquipped && <Check className="w-3 h-3 text-[#F7C6A3] shrink-0" />}
+                          </span>
+                          <span className="w-full flex items-center justify-between gap-1.5 text-[10px] text-[#F7F1E5]/45 font-mono tabular-nums">
+                            <span className="flex items-center gap-0.5">
+                              {piece.palette.slice(1, 5).map((hex, i) => (
+                                <span
+                                  key={`${piece.id}-sw-${i}`}
+                                  className="w-2 h-2 rounded-[2px] border border-black/40"
+                                  style={{ backgroundColor: hex }}
+                                />
+                              ))}
+                            </span>
+                            <span>
+                              {piece.vectorize.mode === 'smooth' ? 'Smooth' : 'Crisp'} ·{' '}
+                              {piece.resolution}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-[#F7F1E5]/45">
+                    No saved painted designs for this slot yet. Use Paint This Piece to craft one.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+
           {/* 6. ROAST & GLOW PRIMARY / ACCENT DYE CHANNELS */}
           {activeColorHex && activeDyeKey && (
             <div className="space-y-3.5 pt-3 border-t border-white/[0.07]">
@@ -1034,25 +1291,6 @@ export const WardrobePanel = React.memo(function WardrobePanel({
                     );
                   })}
                 </div>
-
-                {/* Optional quick medium match bar when browsing Pastel / Water / Oil / Copic swatches */}
-                {activePalette.recommendedMedium !== activeMedium && (
-                  <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-[#F7F1E5]/50">
-                    <span className="truncate">
-                      Best with{' '}
-                      {COLOR_MEDIUMS.find((m) => m.id === activePalette.recommendedMedium)?.label}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onUpdateWardrobe({ colorMedium: activePalette.recommendedMedium })
-                      }
-                      className="text-[#7DD4C8] hover:underline whitespace-nowrap shrink-0 font-medium"
-                    >
-                      Switch Medium
-                    </button>
-                  </div>
-                )}
               </div>
 
               {activePattern && slotMeta.patternKey && (

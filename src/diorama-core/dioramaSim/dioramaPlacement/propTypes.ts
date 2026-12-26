@@ -371,6 +371,6 @@ export const SMART_PROP_SURFACE_SLOTS: Partial<
     { slotId: 'counter_center', localX: 0, localY: 0, elevationZ: 0.96, acceptedTags: ['decor', 'light', 'pastry'] },
   ],
   lounge_seat: [
-    { slotId: 'table_center', localX: 0, localY: 0.16, elevationZ: 0.85, acceptedTags: ['light', 'decor', 'cat'] },
+    { slotId: 'table_center', localX: 0, localY: 0.54, elevationZ: 0.58, acceptedTags: ['light', 'decor', 'cat'] },
   ],
 };

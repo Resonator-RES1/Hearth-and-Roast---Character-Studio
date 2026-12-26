@@ -271,6 +271,28 @@ const HERO_PROP_SLOT_OVERRIDES: Partial<
     prop_terracotta_pot: { slotId: 'terracotta_bowl', label: 'Ribbed Clay Bowl', explodeOffset: [0, -0.26, 0] },
     oak_dark: { slotId: 'potting_soil', label: 'Potting Soil Bed', explodeOffset: [0, 0.08, 0] },
   },
+  lounge_seat: {
+    espresso_metal: { slotId: 'table_foot', label: 'Weighted Iron Base', explodeOffset: [0, -0.24, 0.22] },
+    prop_brass: { slotId: 'brass_fillet', label: 'Brass Collar & Rim', explodeOffset: [0.22, 0.06, 0.24] },
+    oak_dark: { slotId: 'cradle_shell', label: 'Oak Cradle & Pedestal', explodeOffset: [-0.26, -0.06, -0.14] },
+    oak_top: { slotId: 'low_tabletop', label: 'Low Tabletop & Rim', explodeOffset: [0, 0.26, 0.16] },
+    terracotta_felt: { slotId: 'bean_pouf', label: 'Terracotta Mochi Pouf', explodeOffset: [0, 0.16, -0.28] },
+    cream_panel: { slotId: 'crescent_bolster', label: 'Crescent Back Bolster', explodeOffset: [-0.24, 0.3, -0.22] },
+    ceramic_white: { slotId: 'latte_cups', label: 'Saucer Latte Cups', explodeOffset: [0.24, 0.42, 0.22] },
+  },
+  bistro_chair_cushion: {
+    oak_dark: { slotId: 'cradle_bowl', label: 'Oak Nest Bowl & Feet', explodeOffset: [0, -0.22, 0] },
+    oak_top: { slotId: 'crescent_rim', label: 'Curved Honey-Oak Rim', explodeOffset: [0, 0.22, -0.22] },
+    terracotta_felt: { slotId: 'mochi_cushion', label: 'Cupped Mochi Cushion', explodeOffset: [0, 0.14, 0.2] },
+    cream_panel: { slotId: 'nest_bolster', label: 'Wrap-Around Bolster', explodeOffset: [-0.22, 0.32, -0.18] },
+  },
+  break_nook: {
+    oak_dark: { slotId: 'tatami_plinth', label: 'Oak Floor Plinth & Cove', explodeOffset: [0, -0.22, 0] },
+    oak_top: { slotId: 'deck_ledge', label: 'Tatami Deck & Tea Ledge', explodeOffset: [0.24, 0.12, 0] },
+    sage_fabric: { slotId: 'sage_poufs', label: 'Twin Sage Mochi Poufs', explodeOffset: [0, 0.24, 0.22] },
+    terracotta_felt: { slotId: 'accent_mochi', label: 'Terracotta Mochi Pillow', explodeOffset: [-0.28, 0.34, -0.12] },
+    ceramic_white: { slotId: 'barista_mug', label: 'Barista Breather Mug', explodeOffset: [0.32, 0.36, 0.18] },
+  },
 };
 
 export function resolveRoomBlueprintSlots(

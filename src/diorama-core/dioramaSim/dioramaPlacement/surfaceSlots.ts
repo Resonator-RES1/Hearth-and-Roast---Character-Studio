@@ -2,7 +2,7 @@
  * Hearth & Roast — Surface Slot Parenting & Resolution (Pure Simulation)
  *
  * Manages `SURFACE_SLOT` mounts on both functional `SmartProp` counters/tables
- * and decorative host props (e.g. woven rugs, armchairs, floating oak shelves).
+ * and decorative host props (e.g. woven rugs, bean nests, floating oak shelves).
  */
 
 import type { SmartProp } from '../dioramaSimTypes';
@@ -13,6 +13,7 @@ import {
   SMART_PROP_SURFACE_SLOTS,
   SurfaceSlotDefinition,
 } from './propTypes';
+import { getSmartPropFootprint } from './smartPropCatalog';
 
 export interface ResolvedSurfaceSlot {
   parentInstanceId: string;
@@ -64,6 +65,7 @@ export function collectAllSurfaceSlots(
   for (const sp of smartProps) {
     const defs = SMART_PROP_SURFACE_SLOTS[sp.archetypeId];
     if (!defs || defs.length === 0) continue;
+    const fp = getSmartPropFootprint(sp.archetypeId, sp.rotation);
     const rot = ((((sp.rotation % 4) + 4) % 4) * 90) as 0 | 90 | 180 | 270;
     for (const def of defs) {
       const { dx, dy } = rotateLocalOffset(def.localX, def.localY, rot);
@@ -72,8 +74,8 @@ export function collectAllSurfaceSlots(
         parentInstanceId: sp.id,
         parentKind: 'smart_prop',
         slotId: def.slotId,
-        worldX: sp.tile.x + 0.5 + dx,
-        worldY: sp.tile.y + 0.5 + dy,
+        worldX: sp.tile.x + fp.width * 0.5 + dx,
+        worldY: sp.tile.y + fp.height * 0.5 + dy,
         elevationZ: def.elevationZ,
         acceptedTags: def.acceptedTags,
         occupiedByInstanceId: occupiedLookup.get(k) ?? null,

@@ -53,6 +53,7 @@ import {
 
 export type SpecialMaterialId =
   | 'ink_line'
+  | 'ink_soft_seam'
   | 'ink_hairline'
   | 'window_glass'
   | 'sconce_brass'
@@ -124,13 +125,42 @@ export function paintMaterialSlotCanvas(
   }
 }
 
+const MAX_CACHED_CANVASES = 128;
+const bakedCanvasCache = new Map<string, HTMLCanvasElement>();
+
+function buildCanvasCacheKey(
+  prefix: 'slot' | 'prop',
+  id: string,
+  resolved: ResolvedTexturePackConfig
+): string {
+  return `${prefix}|${id}|${resolved.shaderMode}|${resolved.grainIntensity}|${resolved.seamOpacityScale}|${resolved.roughnessScale}|${resolved.rimScale}|${resolved.seedOffset}`;
+}
+
+function getOrBakeCanvas(
+  key: string,
+  paint: () => HTMLCanvasElement | null
+): HTMLCanvasElement | null {
+  const cached = bakedCanvasCache.get(key);
+  if (cached) return cached;
+  const painted = paint();
+  if (!painted) return null;
+  if (bakedCanvasCache.size >= MAX_CACHED_CANVASES) {
+    const oldestKey = bakedCanvasCache.keys().next().value;
+    if (oldestKey !== undefined) bakedCanvasCache.delete(oldestKey);
+  }
+  bakedCanvasCache.set(key, painted);
+  return painted;
+}
+
 /** Bake all 11 seamless repeat-wrapped architectural material slot GPU textures */
 export function bakeMaterialSlotTextures(
   config?: TexturePackConfig
 ): Map<MaterialSlotId, Texture> {
+  const resolved = resolveTexturePackConfig(config);
   const map = new Map<MaterialSlotId, Texture>();
   for (const slotId of ALL_MATERIAL_SLOTS) {
-    const canvas = paintMaterialSlotCanvas(slotId, config);
+    const key = buildCanvasCacheKey('slot', slotId, resolved);
+    const canvas = getOrBakeCanvas(key, () => paintMaterialSlotCanvas(slotId, resolved));
     map.set(slotId, createCanvasTexture(canvas, true));
   }
   return map;
@@ -140,11 +170,13 @@ export function bakeMaterialSlotTextures(
 export function bakePropSwatchTextures(
   config?: TexturePackConfig
 ): Map<PropMaterialId, Texture> {
+  const resolved = resolveTexturePackConfig(config);
   const map = new Map<PropMaterialId, Texture>();
   for (const matId of ALL_PROP_MATERIAL_IDS) {
     const spec = PROP_MATERIAL_SPECS[matId];
     if (!spec.proceduralTexture) continue;
-    const canvas = paintPropMaterialCanvas(matId, config);
+    const key = buildCanvasCacheKey('prop', matId, resolved);
+    const canvas = getOrBakeCanvas(key, () => paintPropMaterialCanvas(matId, resolved));
     map.set(matId, createCanvasTexture(canvas, spec.repeatWrap ?? true));
   }
   return map;
@@ -197,13 +229,20 @@ export class MaterialRegistry {
   setStylePreset(styleId: StudioArtStyleId, styleOverride?: StyleOverridePatch): void {
     this.styleId = styleId;
     this.styleOverride = styleOverride;
-    const inkColor = resolveEffectiveStyle({
+    const effectiveStyle = resolveEffectiveStyle({
       styleId: this.styleId,
       styleOverride: this.styleOverride,
-    }).inkHex;
+    });
+    const inkColor = effectiveStyle.inkHex;
     const inkLine = this.specialMaterials.get('ink_line');
     if (inkLine && 'baseColor' in inkLine) {
       (inkLine as FlatMaterial).baseColor = inkColor;
+    }
+    const inkSoftSeam = this.specialMaterials.get('ink_soft_seam');
+    if (inkSoftSeam && 'baseColor' in inkSoftSeam) {
+      const mat = inkSoftSeam as FlatMaterial;
+      mat.baseColor = inkColor;
+      mat.alpha = effectiveStyle.innerSeamOpacity;
     }
     const inkHair = this.specialMaterials.get('ink_hairline');
     if (inkHair && 'baseColor' in inkHair) {
@@ -338,8 +377,19 @@ export class MaterialRegistry {
   }
 
   private buildAll(): void {
-    this.slotTextures = bakeMaterialSlotTextures(this.config);
-    this.propTextures = bakePropSwatchTextures(this.config);
+    const effectiveStyle = resolveEffectiveStyle({
+      styleId: this.styleId,
+      styleOverride: this.styleOverride,
+    });
+    const effectiveTexConfig: ResolvedTexturePackConfig = {
+      ...this.config,
+      seamOpacityScale: Math.max(
+        0,
+        Math.min(1.6, this.config.seamOpacityScale * effectiveStyle.textureSeamScale)
+      ),
+    };
+    this.slotTextures = bakeMaterialSlotTextures(effectiveTexConfig);
+    this.propTextures = bakePropSwatchTextures(effectiveTexConfig);
 
     const isLigneClaire = this.config.shaderMode === 'ligne_claire';
 
@@ -440,11 +490,8 @@ export class MaterialRegistry {
     this.decalTextures.set('sunbeam_mullion', sunbeamMullionTex);
     this.decalTextures.set('closed_sign', closedSignTex);
 
-    // Special / Lighting / Decal Materials (ink color driven by active style preset)
-    const resolvedInkColor = resolveEffectiveStyle({
-      styleId: this.styleId,
-      styleOverride: this.styleOverride,
-    }).inkHex;
+    // Special / Lighting / Decal Materials (ink color & soft-seam rule driven by active style preset)
+    const resolvedInkColor = effectiveStyle.inkHex;
     this.specialMaterials.set(
       'ink_line',
       new FlatMaterial({
@@ -453,10 +500,18 @@ export class MaterialRegistry {
       })
     );
 
+    const inkSoftSeamMat = new FlatMaterial({
+      baseColor: resolvedInkColor,
+      alphaMode: 'blend',
+      alpha: effectiveStyle.innerSeamOpacity,
+    });
+    enforceTranslucentDepthState(inkSoftSeamMat, 'normal');
+    this.specialMaterials.set('ink_soft_seam', inkSoftSeamMat);
+
     const inkHairlineMat = new FlatMaterial({
       baseColor: resolvedInkColor,
       alphaMode: 'blend',
-      alpha: 0.26,
+      alpha: Math.min(0.16, effectiveStyle.innerSeamOpacity * 0.5),
     });
     enforceTranslucentDepthState(inkHairlineMat, 'normal');
     this.specialMaterials.set('ink_hairline', inkHairlineMat);

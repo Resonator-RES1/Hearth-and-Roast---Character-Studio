@@ -157,7 +157,7 @@ export function downloadDioramaDeltaUpdateZip(
   const rootFolder =
     domain === 'rooms' ? 'diorama-rooms-delta-update' : 'diorama-props-delta-update';
   const zipBytes = buildDeltaSystemUpdateZip({
-    domainLabel: domain === 'rooms' ? 'Buildings & Rooms' : 'Props & Assets',
+    domainLabel: domain === 'rooms' ? 'Room Architect' : 'Object Gallery',
     engineVersion: DIORAMA_ENGINE_VERSION,
     rootFolder,
     targetRepoDir: 'src/diorama-core',

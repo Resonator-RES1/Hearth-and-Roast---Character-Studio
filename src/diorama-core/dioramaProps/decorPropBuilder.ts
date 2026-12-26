@@ -112,7 +112,23 @@ function finalizeCollectorIntoContainer(
       });
     }
   }
-  if (compiled.inkLines.segmentCount > 0) {
+  if (compiled.inkOuterBatch && compiled.inkOuterBatch.triangleCount > 0) {
+    const outerGeom = new Geometry3D({
+      positions: compiled.inkOuterBatch.positions,
+      normals: compiled.inkOuterBatch.normals,
+      uvs: compiled.inkOuterBatch.uvs,
+      indices: compiled.inkOuterBatch.indices,
+    });
+    ownedGeometries.push(outerGeom);
+    const outerMesh = new Mesh3D({
+      geometry: outerGeom,
+      material: registry.getMaterial('ink_line'),
+      castShadow: false,
+      receiveShadow: false,
+    });
+    inkLineMeshes.push(outerMesh);
+    target.addChild(outerMesh);
+  } else if (compiled.inkLines.segmentCount > 0) {
     const lineGeom = new Geometry3D({
       positions: compiled.inkLines.positions,
       topology: 'line-list',
@@ -121,6 +137,21 @@ function finalizeCollectorIntoContainer(
     const lineMesh = new Mesh3D({ geometry: lineGeom, material: registry.getMaterial('ink_line') });
     inkLineMeshes.push(lineMesh);
     target.addChild(lineMesh);
+  }
+  if (compiled.softSeamLines.segmentCount > 0) {
+    const seamGeom = new Geometry3D({
+      positions: compiled.softSeamLines.positions,
+      topology: 'line-list',
+    });
+    ownedGeometries.push(seamGeom);
+    const seamMesh = new Mesh3D({
+      geometry: seamGeom,
+      material: registry.getMaterial('ink_soft_seam'),
+      castShadow: false,
+      receiveShadow: false,
+    });
+    inkLineMeshes.push(seamMesh);
+    target.addChild(seamMesh);
   }
 }
 
@@ -464,42 +495,95 @@ export function buildDecorProps3DScene(options: {
       }
 
       case 'bistro_chair_cushion': {
-        // Sculpted bentwood café armchair with splayed tapered legs, leg stretchers,
-        // circular oak seat, plump tufted terracotta seat cushion, spindle backrest,
-        // curved oak armrests, and cream accent lumbar pillow.
-        const legBottom = 0.25;
-        const legTop = 0.20;
-        const corners: Array<[number, number]> = [
-          [-1, -1],
-          [1, -1],
-          [-1, 1],
-          [1, 1],
+        // Spacious 2×1-tile Cozy Bean Nest Pod (local x ∈ [-1..1], y ∈ [-0.5..0.5]):
+        // wide 1.70T elliptical sculpted oak cradle bowl on 4 squat walnut bun feet,
+        // oversized 1.48T cupped terracotta mochi bean-pouf (center basin z ≈ 0.33T),
+        // contoured upper honey-oak rear crest, and plush wrap-around butter-cream bolster.
+        const bunOffsets: Array<[number, number]> = [
+          [-0.54, -0.23],
+          [0.54, -0.23],
+          [-0.54, 0.23],
+          [0.54, 0.23],
         ];
-        for (const [sx, sy] of corners) {
-          col.addRod('oak_dark', sx * legBottom, sy * legBottom, 0.0, sx * legTop, sy * legTop, 0.40, 0.026, 0.034, 8);
+        for (const [bx, by] of bunOffsets) {
+          col.addCylinder('oak_dark', bx, by, 0.0, 0.06, 0.075, 0.088, 10, { skipBottom: true });
         }
-        // Horizontal H-stretcher braces
-        col.addRod('oak_dark', -0.22, -0.22, 0.14, 0.22, -0.22, 0.14, 0.016, 0.016, 6);
-        col.addRod('oak_dark', -0.22, 0.22, 0.14, 0.22, 0.22, 0.14, 0.016, 0.016, 6);
-        col.addRod('oak_dark', -0.22, -0.22, 0.14, -0.22, 0.22, 0.14, 0.016, 0.016, 6);
-        col.addRod('oak_dark', 0.22, -0.22, 0.14, 0.22, 0.22, 0.14, 0.016, 0.016, 6);
-        // Sculpted oak seat base + brass seat rivets
-        col.addCylinder('oak_top', 0, 0, 0.38, 0.45, 0.27, 0.28, 12, { inkTop: true, skipBottom: true });
-        // Plump felted terracotta seat cushion
-        col.addCylinder('terracotta_felt', 0, 0.01, 0.45, 0.54, 0.245, 0.22, 12, { inkTop: true, skipBottom: true });
-        // Spindle backrest posts & curved top rail
-        for (const bx of [-0.22, -0.11, 0.0, 0.11, 0.22]) {
-          const by = -0.22 + Math.abs(bx) * 0.24;
-          col.addRod('oak_dark', bx, by, 0.44, bx * 1.05, by - 0.03, 0.90, 0.02, 0.018, 6);
-        }
-        col.addBox('oak_top', -0.26, -0.28, 0.86, 0.26, -0.18, 0.95, { inkTop: true, inkVerts: true });
-        // Curved bentwood armrests
-        col.addRod('oak_top', -0.24, -0.20, 0.68, -0.26, 0.16, 0.66, 0.026, 0.024, 6);
-        col.addRod('oak_top', 0.24, -0.20, 0.68, 0.26, 0.16, 0.66, 0.026, 0.024, 6);
-        col.addRod('oak_dark', -0.26, 0.16, 0.66, -0.24, 0.16, 0.43, 0.02, 0.02, 6);
-        col.addRod('oak_dark', 0.26, 0.16, 0.66, 0.24, 0.16, 0.43, 0.02, 0.02, 6);
-        // Cozy tufted lumbar cushion resting against spindles
-        col.addBox('cream_panel', -0.16, -0.18, 0.54, 0.16, -0.07, 0.78, { inkTop: true });
+        // Wide elliptical sculpted roasted-oak cradle base collar (1.60T × 0.82T)
+        col.addEllipticalCylinder('oak_dark', 0, 0, 0.05, 0.14, 0.76, 0.38, 0.80, 0.41, 0, 18, {
+          topMat: 'oak_top',
+          inkTop: true,
+          skipBottom: true,
+        });
+        // Oversized plump tufted terracotta mochi bean-pouf nestled inside the cradle bowl
+        // (1.48T wide × 0.76T deep, outer rim 0.38T, cupped nest basin at ~0.325T)
+        col.addEllipticalCushionPouf('terracotta_felt', 0, 0.02, 0.13, 0.25, 0.74, 0.38, 0, 18, {
+          inkRim: true,
+          dipCenter: 0.055,
+        });
+        // Sweeping elliptical crescent timber nest bowl (1.70T outer width, open front for stub feet)
+        const backCenter = -Math.PI * 0.5;
+        col.addEllipticalArcWall(
+          'oak_dark',
+          0,
+          0,
+          0.11,
+          0.44,
+          0.70,
+          0.35,
+          0.82,
+          0.44,
+          0.72,
+          0.36,
+          0.85,
+          0.46,
+          backCenter - Math.PI * 0.62,
+          backCenter + Math.PI * 0.62,
+          0,
+          14,
+          { topMat: 'oak_top', inkTop: true, skipBottom: true }
+        );
+        // Contoured upper honey-oak crescent rear crest sweeping behind the bean's curved back
+        col.addEllipticalArcWall(
+          'oak_top',
+          0,
+          0,
+          0.44,
+          0.60,
+          0.72,
+          0.36,
+          0.85,
+          0.46,
+          0.74,
+          0.37,
+          0.86,
+          0.465,
+          backCenter - Math.PI * 0.42,
+          backCenter + Math.PI * 0.42,
+          0,
+          12,
+          { topMat: 'oak_top', inkTop: true, skipBottom: true }
+        );
+        // Plush wrap-around butter-cream crescent bolster cushion hugging the inner back curve
+        col.addEllipticalArcWall(
+          'cream_panel',
+          0,
+          0,
+          0.29,
+          0.52,
+          0.59,
+          0.28,
+          0.71,
+          0.36,
+          0.60,
+          0.29,
+          0.72,
+          0.365,
+          backCenter - Math.PI * 0.39,
+          backCenter + Math.PI * 0.39,
+          0,
+          12,
+          { topMat: 'cream_panel', inkTop: true, inkTier: 'seam', skipBottom: true }
+        );
         finalizeCollectorIntoContainer(col, registry, container, ownedGeometries, inkLineMeshes, subMeshes);
         break;
       }

@@ -406,6 +406,10 @@ export interface CapsuleWardrobeConfig {
   hatPattern: VectorPatternId;
   mainPropStyle: PropStyleId;
   offHandPropStyle: PropStyleId;
+  /** Optional handcrafted pixel-to-vector painted design IDs bound per paintable wardrobe slot */
+  paintedPieces?: Partial<Record<PaintableWardrobeSlotId, string>>;
+  /** Optional embedded painted piece snapshots carried in exported presets/runtime bundles */
+  paintedAssetSnapshots?: Record<string, PaintedPieceDesign>;
 }
 
 export type ExpressionPresetId =
@@ -583,6 +587,13 @@ export interface OrientationArrowVector {
   angleRad: number;
 }
 
+export interface LookTargetOffset {
+  /** Normalized horizontal look target (-1..1 in local facing space) */
+  x: number;
+  /** Normalized vertical look target (-1..1, negative = up, positive = down) */
+  y: number;
+}
+
 export interface CapsuleSpringChannel {
   value: number;
   velocity: number;
@@ -593,6 +604,23 @@ export interface CapsuleSpringRigState {
   apronLag: CapsuleSpringChannel;
   crownLag: CapsuleSpringChannel;
   hopTurn: CapsuleSpringChannel;
+  /** Remaining duration (seconds) of the ~120ms pre-turn anticipation squash */
+  turnAnticipationSec?: number;
+  /** Queued turn impulse strength released at the end of anticipation */
+  turnStrength?: number;
+  /** Directional sign (+1 / -1) for 90° turn shoulderTwist wind-up & overshoot */
+  turnDirectionSign?: 1 | -1;
+  /** Damped spring channel for subtle shoulderTwist overshoot during quadrant turns */
+  turnShoulderTwist?: CapsuleSpringChannel;
+  /** Damped spring channel for organic two-handed prop roll (±6°) */
+  propRoll?: CapsuleSpringChannel;
+  /** True once live propRoll spring has been driven via stepCapsuleSprings */
+  propRollActive?: boolean;
+  /** Damped spring channels for smooth target look-at parallax blending */
+  lookX?: CapsuleSpringChannel;
+  lookY?: CapsuleSpringChannel;
+  /** True once live look-at springs have been driven via stepCapsuleSprings */
+  lookActive?: boolean;
   initialized: boolean;
 }
 
@@ -719,6 +747,10 @@ export interface CapsuleEvaluatedFrame {
   seamAnchors: OutfitSeamAnchors;
   /** True when L13 Hair Extension is automatically suppressed because L14 Headwear is equipped */
   hairExtensionHiddenByHat: boolean;
+  /** True when mainPropStyle uses two-handed midpoint anchoring (wooden_serving_tray / espresso_pitcher) */
+  isTwoHandedProp: boolean;
+  /** True while the ~120ms pre-turn anticipation squash window is active */
+  turnAnticipationActive: boolean;
   /** Evaluated live facial & tell state for L11 & diegetic emotes */
   expression: EvaluatedExpressionFrame;
   /** Canonical body-local anchor points used to center and size all wardrobe pieces */
@@ -815,3 +847,104 @@ export interface AnimationSheetPayload {
   exportedFrom: string;
   clips: AnimationClip[];
 }
+
+// ── Handcrafted Pixel-to-Vector Painted Asset Contracts ────────────────────
+
+export type PaintedAssetDomainId = 'character_wardrobe';
+
+export type PaintableWardrobeSlotId =
+  | 'garment'
+  | 'bottom'
+  | 'apron'
+  | 'scarfOrBag'
+  | 'headwear'
+  | 'eyewear'
+  | 'footwear'
+  | 'hairCrown'
+  | 'hairFront'
+  | 'hairBack'
+  | 'hairExtension';
+
+export type PaintedCategoryId =
+  | 'upper_lower'
+  | 'aprons_acc'
+  | 'head_eye'
+  | 'hair'
+  | 'footwear';
+
+export type PaintedGridResolution = 16 | 24 | 32;
+
+export type PaintedCanvasSide = 'front' | 'back';
+
+export type VectorizeMode = 'smooth' | 'crisp';
+
+export interface VectorizeSettings {
+  mode: VectorizeMode;
+  /** 0..1 corner-cutting and quadratic curve smoothing factor (used when mode === 'smooth') */
+  smoothness: number;
+}
+
+/** Resolution-independent compiled vector shape in normalized 0..1 piece UV coordinates */
+export interface VectorPathShape {
+  color: string;
+  /** Closed SVG path data in [0, 1] x [0, 1] UV space (rendered with evenodd fill rule) */
+  d: string;
+}
+
+export interface PaintedPieceDesign {
+  id: string;
+  name: string;
+  domain: PaintedAssetDomainId;
+  slotId: PaintableWardrobeSlotId;
+  /** Structural wardrobe style silhouette ID (e.g. 'knit_sweater', 'full_bib_apron') */
+  baseStyleId: string;
+  resolution: PaintedGridResolution;
+  /** Palette hex entries; index 0 is always reserved for transparent */
+  palette: string[];
+  /** Editable front (SE/SW) pixel grid of length resolution * resolution (0 = transparent) */
+  frontPixels: number[];
+  /** Editable back (NE/NW) pixel grid of length resolution * resolution (0 = transparent) */
+  backPixels: number[];
+  /** Raster-to-vector conversion settings */
+  vectorize: VectorizeSettings;
+  /** Deterministically compiled resolution-independent vector paths for Front (SE/SW) */
+  frontVectors: VectorPathShape[];
+  /** Deterministically compiled resolution-independent vector paths for Back (NE/NW) */
+  backVectors: VectorPathShape[];
+  /** Optional base fabric dye color shown behind transparent regions */
+  baseTintHex?: string;
+  isBuiltIn?: boolean;
+  updatedAt: number;
+}
+
+export type PaintedSetKind = 'outfit_set' | 'component_group';
+
+export interface PaintedAssetSet {
+  id: string;
+  name: string;
+  description?: string;
+  kind: PaintedSetKind;
+  /** Optional component slot focus when kind === 'component_group' */
+  slotId?: PaintableWardrobeSlotId;
+  pieceIds: string[];
+  isBuiltIn?: boolean;
+  updatedAt: number;
+}
+
+export interface PaintedAssetLibraryState {
+  schemaVersion: 'style4-painted-assets-v1';
+  pieces: PaintedPieceDesign[];
+  sets: PaintedAssetSet[];
+  customSwatches: string[];
+  starterSeeded: boolean;
+}
+
+export interface PaintedAssetPackPayload {
+  schemaVersion: 'style4-painted-assets-v1';
+  exportedFrom: string;
+  exportedAt: string;
+  pieces: PaintedPieceDesign[];
+  sets: PaintedAssetSet[];
+  customSwatches?: string[];
+}
+

@@ -113,6 +113,40 @@ function getSharedWallContactShadowMaterial(): FlatMaterial {
   return sharedWallShadowMat;
 }
 
+/**
+ * Composites a painted foliage/asset canvas onto `targetCtx` with a single thick
+ * `#2B1B17` outer silhouette contour around the union alpha mask — keeping all
+ * interior leaf/overlap seams whisper-soft or borderless.
+ */
+function paintOuterSilhouetteContour(
+  targetCtx: CanvasRenderingContext2D,
+  sourceCanvas: HTMLCanvasElement,
+  inkColor: string,
+  thicknessPx: number
+): void {
+  const w = sourceCanvas.width;
+  const h = sourceCanvas.height;
+  const radius = Math.max(1.5, thicknessPx);
+  const tintCanvas = createSurfaceCanvas(w, h);
+  const tintCtx = tintCanvas?.getContext('2d') ?? null;
+
+  if (tintCanvas && tintCtx) {
+    tintCtx.clearRect(0, 0, w, h);
+    tintCtx.drawImage(sourceCanvas, 0, 0);
+    tintCtx.globalCompositeOperation = 'source-in';
+    tintCtx.fillStyle = inkColor;
+    tintCtx.fillRect(0, 0, w, h);
+    tintCtx.globalCompositeOperation = 'source-over';
+
+    const taps = 12;
+    for (let i = 0; i < taps; i++) {
+      const ang = (i / taps) * Math.PI * 2;
+      targetCtx.drawImage(tintCanvas, Math.cos(ang) * radius, Math.sin(ang) * radius);
+    }
+  }
+  targetCtx.drawImage(sourceCanvas, 0, 0);
+}
+
 /** Paint a crisp, shimmer-free botanical or framed-art Canvas 2D surface driven by active style preset */
 export function paintBotanicalCardCanvas(
   artId: BotanicalCardArtId,
@@ -133,6 +167,9 @@ export function paintBotanicalCardCanvas(
   const terracotta = preset.palette.terracotta;
   const sage = preset.palette.sage;
   const cocoa = preset.palette.cocoa;
+  const softSeamAlpha = Math.max(0.14, Math.min(0.32, preset.innerSeamOpacity));
+  const softSeamStroke = `rgba(43, 27, 23, ${softSeamAlpha.toFixed(2)})`;
+  const outerContourPx = Math.max(2.0, (isBlocky ? 3.2 : 2.4) * preset.contourThicknessScale);
 
   const size = 256;
   const canvas = createSurfaceCanvas(size, size);
@@ -145,29 +182,29 @@ export function paintBotanicalCardCanvas(
 
   switch (artId) {
     case 'botanical_frame_art': {
-      // Roasted-oak outer frame + warm cream archival mat + coffee-branch study
+      // Roasted-oak outer frame (thick outer contour) + warm cream mat + soft-ink botanical study
       ctx.fillStyle = cocoa;
       ctx.fillRect(0, 0, size, size);
       ctx.strokeStyle = inkColor;
       ctx.lineWidth = 6;
       ctx.strokeRect(3, 3, size - 6, size - 6);
 
-      // Warm cream archival paper mat (uses protected artbook trim cream)
+      // Warm cream archival paper mat (soft inner bevel rule, never thick exterior ink)
       ctx.fillStyle = trimCream;
       ctx.fillRect(18, 18, size - 36, size - 36);
-      ctx.strokeStyle = isCutPaper ? inkColor : 'rgba(110, 69, 42, 0.35)';
-      ctx.lineWidth = isCutPaper ? 2.5 : 2;
+      ctx.strokeStyle = `rgba(43, 27, 23, ${(softSeamAlpha * 0.78).toFixed(2)})`;
+      ctx.lineWidth = 1.25;
       ctx.strokeRect(26, 26, size - 52, size - 52);
 
-      // Painted coffee-plant stem
-      ctx.strokeStyle = inkColor;
-      ctx.lineWidth = 3.2;
+      // Painted coffee-plant stem (soft botanical ink)
+      ctx.strokeStyle = `rgba(43, 27, 23, ${Math.min(0.45, softSeamAlpha * 1.45).toFixed(2)})`;
+      ctx.lineWidth = 2.0;
       ctx.beginPath();
       ctx.moveTo(size * 0.46, size - 44);
       ctx.quadraticCurveTo(size * 0.48, size * 0.52, size * 0.56, 46);
       ctx.stroke();
 
-      // Matte olive / sage leaves along the branch
+      // Matte olive / sage leaves along the branch (clean fills with soft interior veins)
       const leaves: ReadonlyArray<[number, number, number, number]> = [
         [0.48, 0.72, -0.75, 28],
         [0.52, 0.66, 0.65, 26],
@@ -181,8 +218,7 @@ export function paintBotanicalCardCanvas(
         ctx.translate(size * fx, size * fy);
         ctx.rotate(ang);
         if (isCutPaper) {
-          // Subtle cardstock depth offset shadow
-          ctx.fillStyle = 'rgba(43, 27, 23, 0.18)';
+          ctx.fillStyle = 'rgba(43, 27, 23, 0.14)';
           ctx.beginPath();
           ctx.moveTo(3, 4);
           ctx.quadraticCurveTo(len * 0.5 + 3, -9, len + 3, 4);
@@ -197,8 +233,8 @@ export function paintBotanicalCardCanvas(
         ctx.quadraticCurveTo(len * 0.5, 13, 0, 0);
         ctx.closePath();
         ctx.fill();
-        ctx.strokeStyle = isCutPaper || isBlocky ? inkColor : 'rgba(43, 27, 23, 0.32)';
-        ctx.lineWidth = isCutPaper || isBlocky ? 2.0 : 1.2;
+        ctx.strokeStyle = softSeamStroke;
+        ctx.lineWidth = 1.05;
         ctx.stroke();
         ctx.beginPath();
         ctx.moveTo(2, 0);
@@ -206,7 +242,7 @@ export function paintBotanicalCardCanvas(
         ctx.stroke();
         ctx.restore();
       }
-      // Coffee cherries in preset terracotta
+      // Coffee cherries in preset terracotta with whisper-soft edge separation
       for (const [cx, cy] of [
         [0.51, 0.59],
         [0.47, 0.43],
@@ -216,8 +252,8 @@ export function paintBotanicalCardCanvas(
         ctx.beginPath();
         ctx.arc(size * cx, size * cy, 5.8, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = inkColor;
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = softSeamStroke;
+        ctx.lineWidth = 1.0;
         ctx.stroke();
       }
       break;
@@ -225,7 +261,12 @@ export function paintBotanicalCardCanvas(
 
     case 'hanging_wall_fern':
     case 'hanging_basket_vines': {
-      // Shimmer-free modular fern blades (Blocky Toy-Diorama faceted planes or Cut-Paper layers)
+      // Paint clean layered fronds onto an offscreen canvas with soft internal separation,
+      // then wrap the entire silhouette in ONE thick `#2B1B17` outer contour.
+      const layerCanvas = createSurfaceCanvas(size, size) ?? canvas;
+      const lCtx = layerCanvas.getContext('2d') ?? ctx;
+      lCtx.clearRect(0, 0, size, size);
+
       const fronds = isBlocky ? 7 : artId === 'hanging_wall_fern' ? 9 : 11;
       const anchorX = size * 0.5;
       const anchorY = size * 0.24;
@@ -240,12 +281,12 @@ export function paintBotanicalCardCanvas(
         const ctrlX = anchorX + frac * size * 0.52;
         const ctrlY = anchorY + 18 + Math.abs(frac) * 14;
 
-        ctx.strokeStyle = isBlocky || isCutPaper ? inkColor : 'rgba(62, 52, 34, 0.72)';
-        ctx.lineWidth = isBlocky ? 3.2 : 2.2;
-        ctx.beginPath();
-        ctx.moveTo(anchorX, anchorY);
-        ctx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
-        ctx.stroke();
+        lCtx.strokeStyle = 'rgba(54, 70, 44, 0.72)';
+        lCtx.lineWidth = isBlocky ? 2.6 : 1.9;
+        lCtx.beginPath();
+        lCtx.moveTo(anchorX, anchorY);
+        lCtx.quadraticCurveTo(ctrlX, ctrlY, endX, endY);
+        lCtx.stroke();
 
         const leaflets = isBlocky ? 5 : 8;
         for (let l = 1; l <= leaflets; l++) {
@@ -257,42 +298,48 @@ export function paintBotanicalCardCanvas(
           const col = palette[(f + l) % palette.length];
 
           for (const side of [-1, 1]) {
-            ctx.save();
-            ctx.translate(px, py);
-            ctx.rotate(frac * 1.05 + side * 0.85);
+            lCtx.save();
+            lCtx.translate(px, py);
+            lCtx.rotate(frac * 1.05 + side * 0.85);
             if (isCutPaper) {
-              ctx.fillStyle = 'rgba(43, 27, 23, 0.2)';
-              ctx.beginPath();
-              ctx.ellipse(r * 0.55 + 2, 3, r * 0.62, r * 0.34, 0, 0, Math.PI * 2);
-              ctx.fill();
+              lCtx.fillStyle = 'rgba(43, 27, 23, 0.14)';
+              lCtx.beginPath();
+              lCtx.ellipse(r * 0.55 + 2, 3, r * 0.62, r * 0.34, 0, 0, Math.PI * 2);
+              lCtx.fill();
             }
-            ctx.fillStyle = col;
-            ctx.beginPath();
+            lCtx.fillStyle = col;
+            lCtx.beginPath();
             if (isBlocky) {
-              // Faceted angular leaf block for crisp isometric readability
-              ctx.moveTo(0, -r * 0.28);
-              ctx.lineTo(r * 0.92, -r * 0.16);
-              ctx.lineTo(r * 1.05, 0.12 * r);
-              ctx.lineTo(r * 0.18, r * 0.34);
+              lCtx.moveTo(0, -r * 0.28);
+              lCtx.lineTo(r * 0.92, -r * 0.16);
+              lCtx.lineTo(r * 1.05, 0.12 * r);
+              lCtx.lineTo(r * 0.18, r * 0.34);
             } else {
-              ctx.ellipse(r * 0.52, 0, r * 0.62, r * 0.3, 0, 0, Math.PI * 2);
+              lCtx.ellipse(r * 0.52, 0, r * 0.62, r * 0.3, 0, 0, Math.PI * 2);
             }
-            ctx.closePath();
-            ctx.fill();
-            if (isBlocky || isCutPaper) {
-              ctx.strokeStyle = inkColor;
-              ctx.lineWidth = isBlocky ? 2.4 : 1.8;
-              ctx.stroke();
-            }
-            ctx.restore();
+            lCtx.closePath();
+            lCtx.fill();
+            // Whisper-soft inner overlap cue only (zero thick internal strokes)
+            lCtx.strokeStyle = `rgba(43, 27, 23, ${(softSeamAlpha * 0.55).toFixed(2)})`;
+            lCtx.lineWidth = 0.85;
+            lCtx.stroke();
+            lCtx.restore();
           }
         }
+      }
+
+      if (layerCanvas !== canvas) {
+        paintOuterSilhouetteContour(ctx, layerCanvas, inkColor, outerContourPx);
       }
       break;
     }
 
     case 'trailing_pothos': {
-      // Long trailing heart-leaf vines draping down 1.0–1.5T below wall pocket (zero white borders)
+      // Long trailing heart-leaf vines with one crisp outer contour and soft interior mid-veins
+      const layerCanvas = createSurfaceCanvas(size, size) ?? canvas;
+      const lCtx = layerCanvas.getContext('2d') ?? ctx;
+      lCtx.clearRect(0, 0, size, size);
+
       const vines = 5;
       const palette = ['#446038', '#567547', '#6B8A56', '#7E9B65'];
       for (let v = 0; v < vines; v++) {
@@ -301,11 +348,11 @@ export function paintBotanicalCardCanvas(
         const vineLen = size * (0.62 + (v % 2 === 0 ? 0.26 : 0.14));
         const sway = (v - 2) * 18;
 
-        ctx.strokeStyle = 'rgba(66, 56, 36, 0.74)';
-        ctx.lineWidth = 2.1;
-        ctx.beginPath();
-        ctx.moveTo(startX, startY);
-        ctx.bezierCurveTo(
+        lCtx.strokeStyle = 'rgba(54, 70, 44, 0.72)';
+        lCtx.lineWidth = 2.0;
+        lCtx.beginPath();
+        lCtx.moveTo(startX, startY);
+        lCtx.bezierCurveTo(
           startX + sway * 0.4,
           startY + vineLen * 0.35,
           startX - sway * 0.3,
@@ -313,7 +360,7 @@ export function paintBotanicalCardCanvas(
           startX + sway * 0.6,
           startY + vineLen
         );
-        ctx.stroke();
+        lCtx.stroke();
 
         const steps = 8;
         for (let s = 0; s < steps; s++) {
@@ -321,28 +368,28 @@ export function paintBotanicalCardCanvas(
           const lx = startX + Math.sin(t * Math.PI * 1.6 + v) * 14 + sway * t * 0.4;
           const ly = startY + t * vineLen;
           const lr = 12 + (1 - t) * 7;
-          ctx.save();
-          ctx.translate(lx, ly);
-          ctx.rotate((s % 2 === 0 ? 0.55 : -0.55) + (rand() - 0.5) * 0.3);
-          ctx.fillStyle = 'rgba(68, 96, 56, 0.24)';
-          ctx.beginPath();
-          ctx.ellipse(0, 0, lr * 1.15, lr * 0.85, 0, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.fillStyle = palette[(v + s) % palette.length];
-          ctx.beginPath();
-          ctx.moveTo(0, -lr * 0.75);
-          ctx.bezierCurveTo(lr * 0.9, -lr * 0.3, lr * 0.7, lr * 0.8, 0, lr);
-          ctx.bezierCurveTo(-lr * 0.7, lr * 0.8, -lr * 0.9, -lr * 0.3, 0, -lr * 0.75);
-          ctx.closePath();
-          ctx.fill();
-          ctx.strokeStyle = 'rgba(43, 27, 23, 0.28)';
-          ctx.lineWidth = 1.0;
-          ctx.beginPath();
-          ctx.moveTo(0, -lr * 0.55);
-          ctx.lineTo(0, lr * 0.7);
-          ctx.stroke();
-          ctx.restore();
+          lCtx.save();
+          lCtx.translate(lx, ly);
+          lCtx.rotate((s % 2 === 0 ? 0.55 : -0.55) + (rand() - 0.5) * 0.3);
+          lCtx.fillStyle = palette[(v + s) % palette.length];
+          lCtx.beginPath();
+          lCtx.moveTo(0, -lr * 0.75);
+          lCtx.bezierCurveTo(lr * 0.9, -lr * 0.3, lr * 0.7, lr * 0.8, 0, lr);
+          lCtx.bezierCurveTo(-lr * 0.7, lr * 0.8, -lr * 0.9, -lr * 0.3, 0, -lr * 0.75);
+          lCtx.closePath();
+          lCtx.fill();
+          lCtx.strokeStyle = `rgba(43, 27, 23, ${(softSeamAlpha * 0.65).toFixed(2)})`;
+          lCtx.lineWidth = 0.85;
+          lCtx.beginPath();
+          lCtx.moveTo(0, -lr * 0.55);
+          lCtx.lineTo(0, lr * 0.7);
+          lCtx.stroke();
+          lCtx.restore();
         }
+      }
+
+      if (layerCanvas !== canvas) {
+        paintOuterSilhouetteContour(ctx, layerCanvas, inkColor, outerContourPx);
       }
       break;
     }
@@ -350,6 +397,12 @@ export function paintBotanicalCardCanvas(
     case 'broadleaf_cluster':
     case 'outdoor_shrub':
     case 'olive_canopy': {
+      // Paint layered foliage mass without heavy internal leaf borders, then wrap the unified
+      // canopy silhouette in a single thick `#2B1B17` exterior contour.
+      const layerCanvas = createSurfaceCanvas(size, size) ?? canvas;
+      const lCtx = layerCanvas.getContext('2d') ?? ctx;
+      lCtx.clearRect(0, 0, size, size);
+
       const palette =
         artId === 'olive_canopy'
           ? ['#4F684A', sage, '#809C7F', '#3F563C', '#94AD90']
@@ -367,48 +420,53 @@ export function paintBotanicalCardCanvas(
         const ry = isBlocky ? 19 + rand() * 6 : (artId === 'broadleaf_cluster' ? 14 : 11) + rand() * 5;
         const rot = Math.atan2(ly - cy, lx - cx) + (rand() - 0.5) * 0.45;
 
-        ctx.save();
-        ctx.translate(lx, ly);
-        ctx.rotate(rot);
+        lCtx.save();
+        lCtx.translate(lx, ly);
+        lCtx.rotate(rot);
         if (isCutPaper) {
-          ctx.fillStyle = 'rgba(43, 27, 23, 0.2)';
-          ctx.beginPath();
-          ctx.ellipse(3, 4, rx, ry, 0, 0, Math.PI * 2);
-          ctx.fill();
+          lCtx.fillStyle = 'rgba(43, 27, 23, 0.14)';
+          lCtx.beginPath();
+          lCtx.ellipse(3, 4, rx, ry, 0, 0, Math.PI * 2);
+          lCtx.fill();
         }
-        ctx.fillStyle = palette[i % palette.length];
-        ctx.beginPath();
+        lCtx.fillStyle = palette[i % palette.length];
+        lCtx.beginPath();
         if (isBlocky) {
           // Crisp modular polygon facet (Toy-Diorama aesthetic)
-          ctx.moveTo(-rx, 0);
-          ctx.lineTo(-rx * 0.42, -ry);
-          ctx.lineTo(rx * 0.48, -ry * 0.85);
-          ctx.lineTo(rx, 0);
-          ctx.lineTo(rx * 0.42, ry);
-          ctx.lineTo(-rx * 0.48, ry * 0.82);
+          lCtx.moveTo(-rx, 0);
+          lCtx.lineTo(-rx * 0.42, -ry);
+          lCtx.lineTo(rx * 0.48, -ry * 0.85);
+          lCtx.lineTo(rx, 0);
+          lCtx.lineTo(rx * 0.42, ry);
+          lCtx.lineTo(-rx * 0.48, ry * 0.82);
         } else {
-          ctx.moveTo(-rx, 0);
-          ctx.quadraticCurveTo(0, -ry * 1.2, rx, 0);
-          ctx.quadraticCurveTo(0, ry * 1.2, -rx, 0);
+          lCtx.moveTo(-rx, 0);
+          lCtx.quadraticCurveTo(0, -ry * 1.2, rx, 0);
+          lCtx.quadraticCurveTo(0, ry * 1.2, -rx, 0);
         }
-        ctx.closePath();
-        ctx.fill();
-        ctx.strokeStyle = isBlocky || isCutPaper ? inkColor : 'rgba(43, 27, 23, 0.35)';
-        ctx.lineWidth = isBlocky ? 3.2 : isCutPaper ? 2.2 : 1.4;
-        ctx.stroke();
+        lCtx.closePath();
+        lCtx.fill();
+        // Soft internal leaf separation (value contrast does the primary work)
+        lCtx.strokeStyle = `rgba(43, 27, 23, ${(softSeamAlpha * 0.55).toFixed(2)})`;
+        lCtx.lineWidth = 0.9;
+        lCtx.stroke();
 
         // Crisp mid-rib 2-tone value accent for Blocky Toy-Diorama planes
         if (isBlocky) {
-          ctx.fillStyle = 'rgba(247, 241, 229, 0.14)';
-          ctx.beginPath();
-          ctx.moveTo(-rx * 0.78, 0);
-          ctx.lineTo(-rx * 0.35, -ry * 0.78);
-          ctx.lineTo(rx * 0.42, -ry * 0.68);
-          ctx.lineTo(rx * 0.78, 0);
-          ctx.closePath();
-          ctx.fill();
+          lCtx.fillStyle = 'rgba(247, 241, 229, 0.14)';
+          lCtx.beginPath();
+          lCtx.moveTo(-rx * 0.78, 0);
+          lCtx.lineTo(-rx * 0.35, -ry * 0.78);
+          lCtx.lineTo(rx * 0.42, -ry * 0.68);
+          lCtx.lineTo(rx * 0.78, 0);
+          lCtx.closePath();
+          lCtx.fill();
         }
-        ctx.restore();
+        lCtx.restore();
+      }
+
+      if (layerCanvas !== canvas) {
+        paintOuterSilhouetteContour(ctx, layerCanvas, inkColor, outerContourPx);
       }
       break;
     }

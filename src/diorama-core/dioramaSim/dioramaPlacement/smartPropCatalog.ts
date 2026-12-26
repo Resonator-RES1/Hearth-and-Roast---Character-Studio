@@ -1046,9 +1046,11 @@ export const SMART_PROP_CATALOG: Record<SmartPropArchetypeId, SmartPropArchetype
   break_nook: {
     id: 'break_nook',
     shortCode: 'BREAK',
-    label: 'Staff Break Nook',
+    label: 'Staff Rest Nest',
     category: 'back_of_house',
     coinCost: PROP_COIN_COSTS.break_nook,
+    footprint: { width: 2, height: 1 },
+    seatLocalOffset: { x: -0.38, y: 0.05, z: 0.30 },
     connectsCounter: false,
     interactionMode: 'single',
     frontOffset: { x: 0, y: 1 },
@@ -1091,13 +1093,15 @@ export const SMART_PROP_CATALOG: Record<SmartPropArchetypeId, SmartPropArchetype
   lounge_seat: {
     id: 'lounge_seat',
     shortCode: 'SEAT',
-    label: 'Lounge Seat',
+    label: 'Bean Nest Table',
     category: 'seating',
     coinCost: PROP_COIN_COSTS.lounge_seat,
+    footprint: { width: 2, height: 2 },
+    seatLocalOffset: { x: 0, y: -0.55, z: 0.24 },
     connectsCounter: false,
     interactionMode: 'single',
-    frontOffset: { x: 0, y: 1 },
-    defaultStandOffset: { x: 0, y: 1 },
+    frontOffset: { x: 0, y: -1 },
+    defaultStandOffset: { x: 0, y: -1 },
     createInitialSlots: () => createEmptySlots(),
     affordances: [
       {
@@ -1287,12 +1291,97 @@ export const SMART_PROP_CATALOG: Record<SmartPropArchetypeId, SmartPropArchetype
 };
 
 /**
+ * Returns the effective world-grid footprint `(width, height)` for a SmartProp archetype
+ * at the given quarter-turn rotation (`0..3`). Defaults to `{ width: 1, height: 1 }`.
+ */
+export function getSmartPropFootprint(
+  archetypeId: SmartPropArchetypeId,
+  rotation: LotRotation = 0
+): { width: number; height: number } {
+  const base = SMART_PROP_CATALOG[archetypeId]?.footprint ?? { width: 1, height: 1 };
+  const r = ((rotation % 4) + 4) % 4;
+  return r === 1 || r === 3
+    ? { width: base.height, height: base.width }
+    : { width: base.width, height: base.height };
+}
+
+/**
+ * Enumerates every integer world grid tile occupied by a placed SmartProp
+ * according to its footprint and quarter-turn rotation.
+ */
+export function getSmartPropOccupiedTiles(prop: Pick<SmartProp, 'archetypeId' | 'tile' | 'rotation'>): GridCoord[] {
+  const fp = getSmartPropFootprint(prop.archetypeId, prop.rotation);
+  const tiles: GridCoord[] = [];
+  for (let dy = 0; dy < fp.height; dy++) {
+    for (let dx = 0; dx < fp.width; dx++) {
+      tiles.push({ x: prop.tile.x + dx, y: prop.tile.y + dy });
+    }
+  }
+  return tiles;
+}
+
+/**
+ * Rotates an unrotated tile-grid offset `(ox, oy)` relative to a `(baseW, baseH)`
+ * SmartProp anchor tile `(0, 0)` so stand tiles stay strictly outside multi-tile footprints.
+ */
+function rotateFootprintGridOffset(
+  offset: GridCoord,
+  baseW: number,
+  baseH: number,
+  rotation: LotRotation
+): GridCoord {
+  const r = ((rotation % 4) + 4) % 4;
+  switch (r) {
+    case 1:
+      return { x: baseH - 1 - offset.y, y: offset.x };
+    case 2:
+      return { x: baseW - 1 - offset.x, y: baseH - 1 - offset.y };
+    case 3:
+      return { x: offset.y, y: baseW - 1 - offset.x };
+    default:
+      return { x: offset.x, y: offset.y };
+  }
+}
+
+/**
+ * Resolves the exact continuous world-space seat basin anchor `(worldX, worldY, elevationZ)`
+ * for seating/rest SmartProps (such as the 2-tile Bean Nest Chair inside `lounge_seat`
+ * or the primary pouf of `break_nook`), rotated synchronously with `prop.rotation`.
+ */
+export function resolveSmartPropSeatAnchor(
+  prop: Pick<SmartProp, 'archetypeId' | 'tile' | 'rotation'>
+): { worldX: number; worldY: number; elevationZ: number } | null {
+  const def = SMART_PROP_CATALOG[prop.archetypeId];
+  if (!def?.seatLocalOffset) return null;
+  const fp = getSmartPropFootprint(prop.archetypeId, prop.rotation);
+  const cx = prop.tile.x + fp.width * 0.5;
+  const cy = prop.tile.y + fp.height * 0.5;
+  const { x: lx, y: ly, z } = def.seatLocalOffset;
+  const r = ((prop.rotation % 4) + 4) % 4;
+  let dx = lx;
+  let dy = ly;
+  if (r === 1) {
+    dx = -ly;
+    dy = lx;
+  } else if (r === 2) {
+    dx = -lx;
+    dy = -ly;
+  } else if (r === 3) {
+    dx = ly;
+    dy = -lx;
+  }
+  return { worldX: cx + dx, worldY: cy + dy, elevationZ: z };
+}
+
+/**
  * Resolves the world-grid stand tile for a SmartProp & actor role,
  * synchronously rotating `standOffset` / `roleStandOffsets` with `prop.rotation` (0..3).
  */
 export function resolvePropStandTile(prop: SmartProp, role: SimActorRole): GridCoord {
+  const def = SMART_PROP_CATALOG[prop.archetypeId];
+  const baseFp = def?.footprint ?? { width: 1, height: 1 };
   const baseOffset = prop.roleStandOffsets?.[role] ?? prop.standOffset;
-  const rotated = rotateGridOffset(baseOffset, prop.rotation);
+  const rotated = rotateFootprintGridOffset(baseOffset, baseFp.width, baseFp.height, prop.rotation);
   return {
     x: prop.tile.x + rotated.x,
     y: prop.tile.y + rotated.y,
@@ -1324,6 +1413,7 @@ export function resolveArchetypeStandTiles(
   if (def.interactionMode === 'none') {
     return [];
   }
+  const baseFp = def.footprint ?? { width: 1, height: 1 };
   const roleOffsets =
     def.interactionMode === 'passthrough'
       ? (customRoleOffsets ?? def.roleStandOffsets)
@@ -1336,7 +1426,7 @@ export function resolveArchetypeStandTiles(
   const out: GridCoord[] = [];
   const seen = new Set<string>();
   for (const off of raw) {
-    const rot = rotateGridOffset(off, rotation);
+    const rot = rotateFootprintGridOffset(off, baseFp.width, baseFp.height, rotation);
     const coord = { x: tile.x + rot.x, y: tile.y + rot.y };
     const k = `${coord.x},${coord.y}`;
     if (!seen.has(k)) {
@@ -1370,8 +1460,7 @@ export function resolvePropInteractionNodes(
   }
 
   if (def.interactionMode === 'single') {
-    const frontOff = rotateGridOffset(prop.frontOffset, prop.rotation);
-    const frontNode = { x: prop.tile.x + frontOff.x, y: prop.tile.y + frontOff.y };
+    const frontNode = resolvePropStandTile(prop, 'patron');
     return {
       mode: 'single',
       frontNode,
@@ -1389,7 +1478,7 @@ export function resolvePropInteractionNodes(
   const lateralB = { x: fwd.y, y: -fwd.x };
 
   const blockedKeys = new Set<string>([
-    `${prop.tile.x},${prop.tile.y}`,
+    ...getSmartPropOccupiedTiles(prop).map((t) => `${t.x},${t.y}`),
     `${staffNode.x},${staffNode.y}`,
     `${patronNode.x},${patronNode.y}`,
   ]);
@@ -1397,7 +1486,9 @@ export function resolvePropInteractionNodes(
     for (let i = 0; i < allProps.length; i++) {
       const other = allProps[i];
       if (other.id === prop.id) continue;
-      blockedKeys.add(`${other.tile.x},${other.tile.y}`);
+      for (const ot of getSmartPropOccupiedTiles(other)) {
+        blockedKeys.add(`${ot.x},${ot.y}`);
+      }
     }
   }
 

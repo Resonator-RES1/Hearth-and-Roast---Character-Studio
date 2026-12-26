@@ -485,8 +485,8 @@ const SWATCH_USAGE_TABLE: readonly SwatchUsageReference[] = [
   { domain: 'prop', assetLabel: 'Roasted Bean Sacks', slotLabel: 'Burlap Sack', legacyKey: 'prop_burlap' },
   { domain: 'prop', assetLabel: 'Sidewalk A-Frame Board', slotLabel: 'Chalkboard Slate', legacyKey: 'prop_chalkboard' },
   { domain: 'prop', assetLabel: 'Hanging Fern Basket', slotLabel: 'Botanical Canopy', legacyKey: 'prop_foliage_card' },
-  { domain: 'prop', assetLabel: 'Lounge Seat', slotLabel: 'Sage Upholstery', legacyKey: 'sage_fabric' },
-  { domain: 'prop', assetLabel: 'Corner Reading Armchair', slotLabel: 'Terracotta Cushion', legacyKey: 'terracotta_felt' },
+  { domain: 'prop', assetLabel: 'Staff Rest Nest', slotLabel: 'Sage Mochi Pouf', legacyKey: 'sage_fabric' },
+  { domain: 'prop', assetLabel: 'Cozy Bean Nest Pod', slotLabel: 'Terracotta Bean Pouf', legacyKey: 'terracotta_felt' },
 ];
 
 export type SwatchOverridesRecord = Record<

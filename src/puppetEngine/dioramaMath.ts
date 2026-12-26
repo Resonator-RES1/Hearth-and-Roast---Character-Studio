@@ -88,7 +88,7 @@ export function detectRendererCapabilities(): RendererCapabilityProfile {
       }
     : {
         isSoftwareGl: false,
-        maxResolution: 2,
+        maxResolution: 3,
         enableShadows: true,
         shadowQuality: 'medium',
         antialias: true,

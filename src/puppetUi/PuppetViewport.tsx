@@ -16,8 +16,10 @@ import {
   createCapsuleSprings,
   evaluateCapsuleRig,
   hitTestCapsuleWardrobeSlot,
+  isTwoHandedPropStyle,
   solveCapsuleDepthOrder,
   stepCapsuleSprings,
+  TWO_HANDED_PROP_MAX_ROLL_RAD,
 } from '../puppetEngine/capsuleEngine';
 import { evaluateAnimationClipPose } from '../puppetEngine/animationSystem';
 import {
@@ -65,6 +67,7 @@ import type {
   CapsuleRigPreset,
   Direction4,
   DragFeedbackInfo,
+  LookTargetOffset,
   SolvedCapsuleDepthResult,
   StopMotionPose,
   WardrobeSlotId,
@@ -92,6 +95,8 @@ export interface PuppetViewportProps {
   scrubTime: number | null;
   impulseTrigger: number;
   hopTurnTrigger: number;
+  hopTurnSign?: 1 | -1;
+  lookTargetOffset?: LookTargetOffset | null;
   preset: CapsuleRigPreset;
   onUpdatePose: (patch: Partial<CapsulePoseConfig>) => void;
   onDragCommit?: () => void;
@@ -155,6 +160,8 @@ export const PuppetViewport = React.memo(function PuppetViewport({
   scrubTime,
   impulseTrigger,
   hopTurnTrigger,
+  hopTurnSign = 1,
+  lookTargetOffset = null,
   preset,
   onUpdatePose,
   onDragCommit,
@@ -269,15 +276,24 @@ export const PuppetViewport = React.memo(function PuppetViewport({
     if (!debugDepth) return null;
     const hatEquipped = preset.wardrobe.hatStyle !== 'none';
     const tucked = Boolean(preset.wardrobe.tucked);
+    const twoHandedProp = isTwoHandedPropStyle(preset.wardrobe.mainPropStyle);
     const map = {} as Record<Direction4, SolvedCapsuleDepthResult>;
     for (const d of DIRECTIONS) {
       map[d] = solveCapsuleDepthOrder(d, userLayerOrder, useManualOrderOverride, {
         hatEquipped,
         tucked,
+        twoHandedProp,
       });
     }
     return map;
-  }, [debugDepth, userLayerOrder, useManualOrderOverride, preset.wardrobe.hatStyle, preset.wardrobe.tucked]);
+  }, [
+    debugDepth,
+    userLayerOrder,
+    useManualOrderOverride,
+    preset.wardrobe.hatStyle,
+    preset.wardrobe.tucked,
+    preset.wardrobe.mainPropStyle,
+  ]);
 
   const layoutSlots = useMemo(
     () =>
@@ -324,6 +340,7 @@ export const PuppetViewport = React.memo(function PuppetViewport({
     isPlaying,
     animSpeed,
     scrubTime,
+    lookTargetOffset,
     preset,
     hiddenLayers,
     soloLayers,
@@ -365,6 +382,7 @@ export const PuppetViewport = React.memo(function PuppetViewport({
     isPlaying,
     animSpeed,
     scrubTime,
+    lookTargetOffset,
     preset,
     hiddenLayers,
     soloLayers,
@@ -419,6 +437,7 @@ export const PuppetViewport = React.memo(function PuppetViewport({
           useManualOrderOverride: cfg.useManualOrderOverride,
           springs: cfg.isAnimateMode ? null : springsRef.current,
           customMotion: cfg.isAnimateMode ? cfg.customMotion : null,
+          lookTargetOffset: cfg.lookTargetOffset,
         }),
       }));
       return renderStyle4VectorSvgSheet({
@@ -552,12 +571,12 @@ export const PuppetViewport = React.memo(function PuppetViewport({
 
   useEffect(() => {
     if (hopTurnTrigger > 0) {
-      applyCapsuleSpringImpulse(springsRef.current, 1.0, true);
+      applyCapsuleSpringImpulse(springsRef.current, 1.0, true, hopTurnSign);
       playStudioSfx('pop_hop', 1.12);
       dirtyRef.current = true;
       wakeLoopRef.current();
     }
-  }, [hopTurnTrigger]);
+  }, [hopTurnTrigger, hopTurnSign]);
 
   // Re-sync static backdrop cleanly whenever view layout changes (cameras stay intact!)
   useEffect(() => {
@@ -962,6 +981,7 @@ export const PuppetViewport = React.memo(function PuppetViewport({
         if (!cfg.isAnimateMode) {
           const refSample = evaluateCapsuleRig(cfg.preset, cfg.animPreset, t, {
             direction: 'SE',
+            lookTargetOffset: cfg.lookTargetOffset,
           });
           stepCapsuleSprings(
             springsRef.current,
@@ -969,6 +989,13 @@ export const PuppetViewport = React.memo(function PuppetViewport({
               hairTarget: refSample.hairLagRad,
               apronTarget: refSample.apronLagRad,
               crownTarget: refSample.crownLagY,
+              propRollTarget: clamp(
+                refSample.waddleRollRad * 0.35,
+                -TWO_HANDED_PROP_MAX_ROLL_RAD,
+                TWO_HANDED_PROP_MAX_ROLL_RAD
+              ),
+              lookTargetX: cfg.lookTargetOffset?.x ?? 0,
+              lookTargetY: cfg.lookTargetOffset?.y ?? 0,
             },
             cfg.preset.physics,
             dt
@@ -983,14 +1010,16 @@ export const PuppetViewport = React.memo(function PuppetViewport({
             useManualOrderOverride: cfg.useManualOrderOverride,
             springs: cfg.isAnimateMode ? null : springsRef.current,
             customMotion: cfg.isAnimateMode ? cfg.customMotion : null,
+            lookTargetOffset: cfg.lookTargetOffset,
           });
           renderCapsulePuppetToContext(stage.puppet3dCtx, frame3d, cfg.preset, {
-            originX: 160,
-            originY: 274,
-            scale: 1.52,
+            originX: 256,
+            originY: 438,
+            scale: 2.43,
             dpr: 1,
             clear: true,
             includeShadow: true,
+            useStickerFilter: cfg.useStickerFilter,
             hiddenLayers: cfg.hiddenLayers,
             soloLayers: cfg.soloLayers,
             layerOpacity: cfg.layerOpacity,
@@ -1007,6 +1036,7 @@ export const PuppetViewport = React.memo(function PuppetViewport({
               useManualOrderOverride: cfg.useManualOrderOverride,
               springs: cfg.isAnimateMode ? null : springsRef.current,
               customMotion: cfg.isAnimateMode ? cfg.customMotion : null,
+              lookTargetOffset: cfg.lookTargetOffset,
             });
             framesByDir[slot.dir] = frame;
             return { ...slot, frame };
@@ -1080,9 +1110,11 @@ export const PuppetViewport = React.memo(function PuppetViewport({
             }
           }
 
-          const needOnionBuffer =
-            (cfg.isAnimateMode && cfg.showOnionSkin) || (!cfg.isAnimateMode && cfg.showGhosts);
-          if (needOnionBuffer) {
+          const needScratchBuffer =
+            cfg.useStickerFilter ||
+            (cfg.isAnimateMode && cfg.showOnionSkin) ||
+            (!cfg.isAnimateMode && cfg.showGhosts);
+          if (needScratchBuffer) {
             stickerBufferRef.current = ensureStickerBuffer(
               stickerBufferRef.current,
               (views[0]?.scale ?? 1) * res
@@ -1092,13 +1124,13 @@ export const PuppetViewport = React.memo(function PuppetViewport({
           const capsuleHeightH =
             (cfg.preset.proportions.capsuleHeight / 1.3) * CANONICAL_PUPPET_HEIGHT_H;
 
-          stage.setStickerOutline(cfg.useStickerFilter, views[0]?.scale ?? 1);
+          stage.setStickerOutline(false, 1);
           renderCapsuleStageFrame({
             ctx: stage.puppet2dCtx,
             overlayCtx: stage.overlay2dCtx,
             clearTransparent: true,
             staticCanvas: null,
-            stickerBuffer: needOnionBuffer ? stickerBufferRef.current : null,
+            stickerBuffer: needScratchBuffer ? stickerBufferRef.current : null,
             cw: cfg.cw,
             ch: cfg.ch,
             dpr: res,
@@ -1110,13 +1142,14 @@ export const PuppetViewport = React.memo(function PuppetViewport({
             hiddenLayers: cfg.hiddenLayers,
             soloLayers: cfg.soloLayers,
             layerOpacity: cfg.layerOpacity,
-            useStickerFilter: false, // Handled on GPU by pixi-filters OutlineFilter
+            useStickerFilter: cfg.useStickerFilter,
             showGhosts: !cfg.isAnimateMode && cfg.showGhosts,
             showSkeleton: cfg.showRig,
             debugDepth: cfg.debugDepth,
             solvedDepthByDir: cfg.solvedDepthByDir,
             hoveredNodeKey: hoveredNodeKeyRef.current,
             activeDragKey: activeDragKeyRef.current,
+            lookTargetOffset: cfg.lookTargetOffset,
             onBeforeOverlayView: (overlayCtx, view) => {
               const vp = projs[view.dir];
               if (!vp) return;

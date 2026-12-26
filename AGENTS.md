@@ -95,6 +95,26 @@ src/
 
 ---
 
+## Modularity, File-Size & Interconnectedness Rules
+
+1. **500-Line Module Cap (Zero New Monoliths)**:
+   - Every new module and every extracted sub-module must stay **under 500 lines**.
+   - Never append a new subsystem, catalog, renderer pass, builder, or large helper into an existing file that is already near or over 500 lines — extract it into a focused, single-responsibility sibling module instead.
+   - When decomposing an overgrown file, convert the original path into a **thin backward-compatible re-export facade / orchestrator** so public barrels and runtime bundle contracts remain intact without churning callers.
+2. **Acyclic Single-Responsibility Sub-Packages**:
+   - Group related extracted modules inside a descriptive, globally unique sub-folder under the owning domain (e.g., `paintedWardrobe/`, `puppetCatalog/`, `capsuleKinematics/`, `wardrobeDraw/`, `stageDraw/`, `compositePasses/`, `wallGeometry/`, `smartPropParts/`).
+   - Keep intra-domain dependency graphs strictly **acyclic** (contracts/math → primitives/passes → builders/assemblers → thin orchestrator/facade). Never create circular imports across sibling modules.
+3. **Single-Source-of-Truth & Interconnectedness**:
+   - Shared cross-workbench contracts, state schemas, lighting rigs, export delta tracking, file downloads, and ZIP encoders live exclusively in `src/shell/` (or their owning domain barrel) — never copy-paste parallel helpers or local config tables across `puppetUi` and `dioramaUi`.
+   - Wire every new feature, prop, wardrobe item, shader, or panel into existing declarative **registries, catalogs, and barrels** rather than adding ad-hoc switch-chains, duplicate types, or siloed side-state.
+   - Keep UI components thin and presentation-only: delegate calculations, validation, compilation, and serialization to pure headless modules in `puppetEngine/`, `diorama-core/{dioramaSim,dioramaSpatial,swatches}/`, `dioramaUi/dioramaLogic/`, or `shell/`.
+4. **Runtime Discovery & Export Audit Compatibility**:
+   - Any nested sub-modules added under `src/puppetEngine/` or `src/diorama-core/` must be picked up automatically by recursive `import.meta.glob` runtime bundlers and closed-import export audit tests. Always run the full unit test suite after moving or splitting engine files.
+5. **Pre-Commit / Pre-Finish Size Audit**:
+   - Before finishing any task that creates or expands modules, verify line counts for touched files (no new or extracted file over 500 lines) and run `npm run lint` (`check:boundaries` + `tsc --noEmit`).
+
+---
+
 ## Building 5-Domain Architectural & Visual Ruleset
 
 1. **Domain 1 — Grid & Structural Metric Proportions**:
@@ -116,6 +136,7 @@ src/
 
 - Domain boundary guardrails: `npm run check:boundaries`
 - Combined lint (boundaries + TypeScript): `npm run lint`
+- Module size audit (flag files over 500 lines): `find src -type f \( -name '*.ts' -o -name '*.tsx' \) -exec wc -l {} + | awk '$1 > 500 && $2 != "total"' | sort -nr`
 - Puppet engine IK, Z-order & preset unit tests: `npx tsx --test src/puppetEngine/puppetEngine.test.ts`
 - Diorama specimen, prop gauge & shader unit tests: `npx tsx --test src/dioramaUi/dioramaLogic/dioramaSpecimens.test.ts`
 - Production build: `npm run build`

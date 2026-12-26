@@ -1,10 +1,14 @@
 import React, { useState } from 'react';
 import {
   ArrowLeftRight,
+  ChevronDown,
+  ChevronRight,
   ClipboardCopy,
   ClipboardPaste,
   Copy,
+  Eye,
   FlipHorizontal2,
+  HandPlatter,
   Link2,
   Plus,
   Repeat2,
@@ -12,12 +16,16 @@ import {
   Trash2,
   Unlink2,
   Wand2,
+  Wind,
 } from 'lucide-react';
 import {
   applyVolumeSquash,
   STOP_MOTION_FPS_OPTIONS,
 } from '../puppetEngine/animationSystem';
-import { SIMULATION_ANIM_PRESETS } from '../puppetEngine/constants';
+import {
+  DEFAULT_PHYSICS,
+  SIMULATION_ANIM_PRESETS,
+} from '../puppetEngine/constants';
 import {
   clampExpressionConfig,
   cloneExpressionConfig,
@@ -28,12 +36,17 @@ import {
 } from '../puppetEngine/expressionEngine';
 import { StudioSlider } from '../shell';
 import type {
+  ActiveViewFilter,
   AnimationClip,
   AnimationKeyframe,
   AnimPresetId,
+  CapsulePhysicsConfig,
   ExpressionConfig,
+  LookTargetOffset,
   StopMotionPose,
 } from '../puppetEngine/types';
+
+export type TwoHandedPreviewProp = 'off' | 'wooden_serving_tray' | 'espresso_pitcher';
 
 type AnimatePanelTab = 'SCULPT' | 'ACTIONS';
 type LimbGroupTab = 'BODY' | 'HEAD' | 'ARMS' | 'FEET' | 'EXPRESS';
@@ -44,6 +57,14 @@ interface AnimatePanelProps {
   activePose: StopMotionPose;
   parkedKeyframe: AnimationKeyframe | null;
   hasCopiedPose: boolean;
+  activeView: ActiveViewFilter;
+  onSelectView: (view: ActiveViewFilter) => void;
+  lookAtEnabled: boolean;
+  lookAtTarget: LookTargetOffset;
+  onToggleLookAt: () => void;
+  onChangeLookAtTarget: (target: LookTargetOffset) => void;
+  trayPreviewProp: TwoHandedPreviewProp;
+  onChangeTrayPreviewProp: (mode: TwoHandedPreviewProp) => void;
   onSelectClip: (id: string) => void;
   onUpdateClipMeta: (patch: Partial<Pick<AnimationClip, 'name' | 'durationSec' | 'fps' | 'loop'>>) => void;
   onRenameKeyframe: (kfId: string, label: string) => void;
@@ -61,6 +82,10 @@ interface AnimatePanelProps {
   onFlipPose: () => void;
   onResetPose: () => void;
   onMirrorArms: () => void;
+  // Absorbed Secondary Motion & Prop Socket controls
+  physics: CapsulePhysicsConfig;
+  onUpdatePhysics: (patch: Partial<CapsulePhysicsConfig>) => void;
+  onTriggerPhysicsImpulse: () => void;
 }
 
 export function AnimatePanel({
@@ -69,6 +94,14 @@ export function AnimatePanel({
   activePose,
   parkedKeyframe,
   hasCopiedPose,
+  activeView,
+  onSelectView,
+  lookAtEnabled,
+  lookAtTarget,
+  onToggleLookAt,
+  onChangeLookAtTarget,
+  trayPreviewProp,
+  onChangeTrayPreviewProp,
   onSelectClip,
   onUpdateClipMeta,
   onRenameKeyframe,
@@ -86,11 +119,16 @@ export function AnimatePanel({
   onFlipPose,
   onResetPose,
   onMirrorArms,
+  physics,
+  onUpdatePhysics,
+  onTriggerPhysicsImpulse,
 }: AnimatePanelProps) {
   const [panelTab, setPanelTab] = useState<AnimatePanelTab>('SCULPT');
   const [limbTab, setLimbTab] = useState<LimbGroupTab>('BODY');
   const [bakePreset, setBakePreset] = useState<AnimPresetId>('Walk Waddle');
   const [lockSquashVolume, setLockSquashVolume] = useState<boolean>(true);
+  const [showPhysicsDrawer, setShowPhysicsDrawer] = useState<boolean>(false);
+  const trayPreviewActive = trayPreviewProp !== 'off';
 
   const starterClips = clips.filter((c) => c.isBuiltIn);
   const customClips = clips.filter((c) => !c.isBuiltIn);
@@ -164,6 +202,103 @@ export function AnimatePanel({
 
       {/* Scrollable Body */}
       <div className="flex-1 overflow-y-auto studio-scroll px-4 py-3.5 space-y-4">
+        {/* Live Stage Preview Strip: Look-At Target & Two-Handed Tray across 4 angles */}
+        <div className="p-2.5 rounded-lg bg-[#0B1314] border border-white/[0.07] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wider text-[#F7F1E5]/55">
+              Stage Preview
+            </span>
+            {activeView !== 'ALL' && (
+              <button
+                type="button"
+                onClick={() => onSelectView('ALL')}
+                className="text-[10.5px] font-medium text-[#7DD4C8] hover:text-[#F7F1E5] transition-colors"
+              >
+                All 4 Angles
+              </button>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={onToggleLookAt}
+              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md border text-[11px] font-medium transition-colors ${
+                lookAtEnabled
+                  ? 'bg-[#52B3A6]/20 border-[#52B3A6]/70 text-[#F7F1E5]'
+                  : 'bg-[#121D1F] border-white/[0.07] text-[#F7F1E5]/65 hover:text-[#F7F1E5]'
+              }`}
+            >
+              <Eye className="w-3.5 h-3.5 text-[#7DD4C8]" />
+              <span>Look-At</span>
+            </button>
+            <button
+              type="button"
+              onClick={() =>
+                onChangeTrayPreviewProp(trayPreviewActive ? 'off' : 'wooden_serving_tray')
+              }
+              className={`flex items-center justify-center gap-1.5 py-1.5 px-2 rounded-md border text-[11px] font-medium transition-colors ${
+                trayPreviewActive
+                  ? 'bg-[#D4603A]/20 border-[#D4603A]/70 text-[#F7F1E5]'
+                  : 'bg-[#121D1F] border-white/[0.07] text-[#F7F1E5]/65 hover:text-[#F7F1E5]'
+              }`}
+            >
+              <HandPlatter className="w-3.5 h-3.5 text-[#E88867]" />
+              <span>Tray Carry</span>
+            </button>
+          </div>
+          {trayPreviewActive && (
+            <div className="grid grid-cols-2 gap-1 pt-0.5">
+              {(
+                [
+                  { id: 'wooden_serving_tray' as const, label: 'Serving Tray' },
+                  { id: 'espresso_pitcher' as const, label: 'Pitcher' },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  onClick={() => onChangeTrayPreviewProp(item.id)}
+                  className={`py-1 px-2 rounded text-[10.5px] font-medium transition-colors ${
+                    trayPreviewProp === item.id
+                      ? 'bg-[#D4603A]/25 text-[#F7F1E5]'
+                      : 'bg-[#10191A] text-[#F7F1E5]/55 hover:text-[#F7F1E5]'
+                  }`}
+                >
+                  {item.label}
+                </button>
+              ))}
+            </div>
+          )}
+          {lookAtEnabled && (
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <StudioSlider
+                label="Look X"
+                ariaLabel="Look target X"
+                value={lookAtTarget.x}
+                defaultValue={0}
+                min={-1}
+                max={1}
+                step={0.05}
+                formatValue={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`}
+                onChange={(x) => onChangeLookAtTarget({ ...lookAtTarget, x })}
+                compact
+              />
+              <StudioSlider
+                label="Look Y"
+                ariaLabel="Look target Y"
+                value={lookAtTarget.y}
+                defaultValue={0}
+                min={-1}
+                max={1}
+                step={0.05}
+                formatValue={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`}
+                onChange={(y) => onChangeLookAtTarget({ ...lookAtTarget, y })}
+                compact
+              />
+            </div>
+          )}
+        </div>
+
         {panelTab === 'SCULPT' && (
           <>
             {/* Active keyframe label editor (or subtle auto-key notice when between keys) */}
@@ -943,6 +1078,152 @@ export function AnimatePanel({
             </div>
           </div>
         )}
+
+        {/* Collapsible Secondary Motion & Prop Socket Drawer */}
+        <section className="pt-3 border-t border-white/[0.08]">
+          <button
+            type="button"
+            onClick={() => setShowPhysicsDrawer((v) => !v)}
+            aria-expanded={showPhysicsDrawer}
+            className="w-full flex items-center justify-between gap-2 py-1 text-left text-xs font-medium text-[#F7F1E5]/80 hover:text-[#F7F1E5] transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2">
+              <Wind className="w-3.5 h-3.5 text-[#52B3A6]" />
+              Secondary Motion &amp; Prop Socket
+            </span>
+            {showPhysicsDrawer ? (
+              <ChevronDown className="w-3.5 h-3.5 text-[#789391]" />
+            ) : (
+              <ChevronRight className="w-3.5 h-3.5 text-[#789391]" />
+            )}
+          </button>
+
+          {showPhysicsDrawer && (
+            <div className="mt-3 space-y-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-medium text-[#F7F1E5]/55">
+                  Spring &amp; Bounce
+                </span>
+                <button
+                  type="button"
+                  onClick={onTriggerPhysicsImpulse}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#52B3A6]/18 hover:bg-[#52B3A6]/28 text-[10.5px] font-semibold text-[#7DD4C8] transition-colors cursor-pointer"
+                >
+                  <Wind className="w-3 h-3" />
+                  Test Bounce
+                </button>
+              </div>
+
+              <StudioSlider
+                label="Waddle Tilt"
+                value={physics.waddleTilt}
+                defaultValue={DEFAULT_PHYSICS.waddleTilt}
+                min={0}
+                max={2.0}
+                step={0.05}
+                formatValue={(v) => `${Math.round(v * 12)}°`}
+                onChange={(v) => onUpdatePhysics({ waddleTilt: v })}
+                tone="warm"
+                compact
+              />
+              <StudioSlider
+                label="Hop Bounce"
+                value={physics.hopBounce}
+                defaultValue={DEFAULT_PHYSICS.hopBounce}
+                min={0}
+                max={2.0}
+                step={0.05}
+                formatValue={(v) => `${v.toFixed(2)}x`}
+                onChange={(v) => onUpdatePhysics({ hopBounce: v })}
+                tone="warm"
+                compact
+              />
+              <StudioSlider
+                label="Hair Bounce"
+                value={physics.hairBounce}
+                defaultValue={DEFAULT_PHYSICS.hairBounce}
+                min={0}
+                max={2.2}
+                step={0.05}
+                formatValue={(v) => `${v.toFixed(2)}x`}
+                onChange={(v) => onUpdatePhysics({ hairBounce: v })}
+                compact
+              />
+              <StudioSlider
+                label="Apron Sway"
+                value={physics.apronSway}
+                defaultValue={DEFAULT_PHYSICS.apronSway}
+                min={0}
+                max={2.2}
+                step={0.05}
+                formatValue={(v) => `${v.toFixed(2)}x`}
+                onChange={(v) => onUpdatePhysics({ apronSway: v })}
+                compact
+              />
+              <StudioSlider
+                label="Spring Stiffness"
+                value={physics.springStiffness}
+                defaultValue={DEFAULT_PHYSICS.springStiffness}
+                min={35}
+                max={160}
+                step={1}
+                formatValue={(v) => `${Math.round(v)}`}
+                onChange={(v) => onUpdatePhysics({ springStiffness: v })}
+                compact
+              />
+              <StudioSlider
+                label="Spring Damping"
+                value={physics.springDamping}
+                defaultValue={DEFAULT_PHYSICS.springDamping}
+                min={3}
+                max={18}
+                step={0.2}
+                formatValue={(v) => `${v.toFixed(1)}`}
+                onChange={(v) => onUpdatePhysics({ springDamping: v })}
+                compact
+              />
+
+              <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+                <span className="text-[11px] font-medium text-[#F7F1E5]/55 block">
+                  Held Prop Socket
+                </span>
+                <StudioSlider
+                  label="Prop Offset X"
+                  value={physics.propSocketX}
+                  defaultValue={DEFAULT_PHYSICS.propSocketX}
+                  min={-16}
+                  max={16}
+                  step={0.5}
+                  formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}px`}
+                  onChange={(v) => onUpdatePhysics({ propSocketX: v })}
+                  tone="warm"
+                  compact
+                />
+                <StudioSlider
+                  label="Prop Offset Y"
+                  value={physics.propSocketY}
+                  defaultValue={DEFAULT_PHYSICS.propSocketY}
+                  min={-16}
+                  max={16}
+                  step={0.5}
+                  formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}px`}
+                  onChange={(v) => onUpdatePhysics({ propSocketY: v })}
+                  tone="warm"
+                  compact
+                />
+                <label className="flex items-center justify-between pt-1 text-xs cursor-pointer">
+                  <span className="text-[#F7F1E5]/85">Auto-Level Held Prop</span>
+                  <input
+                    type="checkbox"
+                    checked={physics.propAutoLevel}
+                    onChange={(e) => onUpdatePhysics({ propAutoLevel: e.target.checked })}
+                    className="w-4 h-4 accent-[#52B3A6] rounded"
+                  />
+                </label>
+              </div>
+            </div>
+          )}
+        </section>
       </div>
     </div>
   );

@@ -886,7 +886,7 @@ export function buildDioramaSystemUpdateManifest(
 export function buildDioramaIntegrationPrompt(domain: DioramaExportDomain): string {
   const isRooms = domain === 'rooms';
   const folder = isRooms ? 'diorama-rooms-runtime' : 'diorama-props-runtime';
-  const title = isRooms ? 'Buildings & Rooms' : 'Props & Assets';
+  const title = isRooms ? 'Room Architect' : 'Object Gallery';
 
   return `# Hearth & Roast — ${title} Runtime Integration Plan (${DIORAMA_ENGINE_VERSION})
 
@@ -932,7 +932,7 @@ export function buildDioramaSystemUpdatePrompt(domain: DioramaExportDomain): str
   const folder = isRooms
     ? 'diorama-rooms-system-update'
     : 'diorama-props-system-update';
-  const label = isRooms ? 'Buildings & Rooms Architecture' : 'Props & Assets';
+  const label = isRooms ? 'Room Architect' : 'Object Gallery';
 
   return `# Hearth & Roast — ${label} Core Engine Update (${DIORAMA_ENGINE_VERSION})
 
@@ -947,7 +947,7 @@ Apply the engine update from \`${folder}/diorama-core/\` into \`src/diorama-core
 
 1. **Replace engine source modules** listed in \`SYSTEM_UPDATE.json\` (preserve your host save files and custom layouts).${
     isRooms
-      ? '\n   - Note: `dioramaProps/` is intentionally untouched by Buildings & Rooms updates; keep your existing `src/diorama-core/dioramaProps/` folder in place so `index.ts` re-exports resolve cleanly.'
+      ? '\n   - Note: `dioramaProps/` is intentionally untouched by Room Architect updates; keep your existing `src/diorama-core/dioramaProps/` folder in place so `index.ts` re-exports resolve cleanly.'
       : ''
   }
 2. **Verify CRC-32 checksums** against \`SYSTEM_UPDATE.json\` after copying (including \`dioramaStyles/\` configurable art ruleset modules).

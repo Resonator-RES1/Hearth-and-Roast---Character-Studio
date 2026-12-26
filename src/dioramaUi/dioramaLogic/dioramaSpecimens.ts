@@ -731,8 +731,8 @@ const SMART_PROP_MATERIALS: Record<SmartPropArchetypeId, readonly PropMaterialId
   pastry_display: ['oak_top', 'prop_glass', 'prop_ceramic', 'highlight_amber'],
   bean_crate: ['oak_dark', 'prop_burlap'],
   wash_sink: ['oak_dark', 'prop_ceramic', 'prop_brass'],
-  break_nook: ['oak_dark', 'sage_fabric', 'terracotta_felt'],
-  lounge_seat: ['oak_dark', 'terracotta_felt', 'cream_panel'],
+  break_nook: ['oak_dark', 'oak_top', 'sage_fabric', 'terracotta_felt'],
+  lounge_seat: ['oak_dark', 'oak_top', 'terracotta_felt', 'cream_panel', 'prop_brass'],
 };
 
 let cachedUnifiedCatalog: readonly UnifiedPropItem[] | null = null;
@@ -757,7 +757,7 @@ export function buildUnifiedPropCatalog(): readonly UnifiedPropItem[] {
       animationKind: smartId === 'coffee_block' || smartId === 'pour_over_bar' ? 'steam' : 'none',
       windSwayScale: 0,
       materials: SMART_PROP_MATERIALS[smartId] ?? ['oak_top', 'oak_dark'],
-      footprint: { width: 1, height: 1 },
+      footprint: def.footprint ? { ...def.footprint } : { width: 1, height: 1 },
       cost: dioramaPlacement.PROP_COIN_COSTS[smartId] ?? 100,
       smartCategory: def.category,
       styleId: def.styleId ?? dioramaStyles.DEFAULT_STYLE_PRESET_ID,
@@ -846,6 +846,8 @@ export interface PropSpecimenSceneInputs {
   pedestalKind: PedestalKind;
   surfacePedestalMode: SurfacePedestalMode;
   windZone: WindZoneId;
+  /** Effective rotation-adjusted footprint `(width, height)` on the stage grid */
+  effectiveFootprint: { width: number; height: number };
   geometry: SolvedWorldGeometry;
   smartProps: SmartProp[];
   decorProps: PlacedDecorProp[];
@@ -863,10 +865,14 @@ function resolveHeroTileHalfW(
   surfacePedestalMode: SurfacePedestalMode
 ): number {
   if (item.source === 'smart') {
+    if (item.footprint.width >= 2 && item.footprint.height >= 2) return 76;
+    if (Math.max(item.footprint.width, item.footprint.height) >= 2) return 88;
     return item.id === 'keg' || item.id === 'coffee_block' ? 112 : 108;
   }
   if (item.mountDomain === 'SURFACE_SLOT') {
-    if (surfacePedestalMode === 'host_counter') return 112;
+    if (surfacePedestalMode === 'host_counter') {
+      return item.surfaceTag === 'cat' ? 82 : 112;
+    }
     if (item.id === 'tabletop_candle') return 268;
     if (item.id === 'artisan_espresso_unit') return 218;
     return 228;
@@ -883,7 +889,8 @@ function resolveHeroTileHalfW(
   if (
     item.id === 'courtyard_olive_tree' ||
     item.id === 'potted_fiddle_leaf' ||
-    item.id === 'woven_lounge_rug'
+    item.id === 'woven_lounge_rug' ||
+    item.id === 'bistro_chair_cushion'
   ) {
     return 90;
   }
@@ -911,7 +918,7 @@ function selectSurfaceHostArchetype(surfaceTag?: string): {
     return { archetypeId: 'pastry_display', slotId: 'counter_center', label: 'Pastry Counter' };
   }
   if (surfaceTag === 'cat') {
-    return { archetypeId: 'lounge_seat', slotId: 'table_center', label: 'Lounge Bistro Table' };
+    return { archetypeId: 'lounge_seat', slotId: 'table_center', label: 'Bean Nest Low Table' };
   }
   return { archetypeId: 'work_counter', slotId: 'counter_center', label: 'Oak Work Counter' };
 }
@@ -936,11 +943,10 @@ export function buildPropSpecimenInputs(
   const windArchetype = windZoneToArchetype(windZone);
   const heroTileHalfW = resolveHeroTileHalfW(item, surfacePedestalMode);
 
-  // Tiny 3x3 specimen lot centered around tile (0, 0) so resolveRoomArchetypeAt(wx, wy)
-  // resolves the selected windZone cleanly for PropAnimator.
+  // 4x4 specimen lot covering [-1..2] x [-1..2] so 1x1, 2x1, and 2x2 props resolve windZone cleanly.
   const paintedTiles: GridCoord[] = [];
-  for (let y = -1; y <= 1; y++) {
-    for (let x = -1; x <= 1; x++) {
+  for (let y = -1; y <= 2; y++) {
+    for (let x = -1; x <= 2; x++) {
       paintedTiles.push({ x, y });
     }
   }
@@ -956,6 +962,10 @@ export function buildPropSpecimenInputs(
   };
   const geometry = dioramaGrid.solveWorldGeometry([specimenLot]);
   const visibleWallFaces = new Map<string, VisibleWallFaceInfo>();
+  const isQuarterSwapped = rotation === 1 || rotation === 3;
+  const rotatedItemFootprint = isQuarterSwapped
+    ? { width: item.footprint.height, height: item.footprint.width }
+    : { width: item.footprint.width, height: item.footprint.height };
 
   if (item.source === 'smart') {
     const smartProp = dioramaPlacement.createSmartProp(
@@ -967,16 +977,22 @@ export function buildPropSpecimenInputs(
     );
     smartProp.styleId = effectiveStyleId;
     if (effectiveStylePatch) smartProp.styleOverride = effectiveStylePatch;
+    const effFp = dioramaPlacement.getSmartPropFootprint(smartProp.archetypeId, rotation);
     return {
       item,
       pedestalKind,
       surfacePedestalMode,
       windZone,
+      effectiveFootprint: effFp,
       geometry,
       smartProps: [smartProp],
       decorProps: [],
       visibleWallFaces,
-      cameraFocusWorld: { wx: 0.5, wy: 0.5, wz: 0.68 },
+      cameraFocusWorld: {
+        wx: effFp.width * 0.5,
+        wy: effFp.height * 0.5,
+        wz: item.id === 'lounge_seat' || item.id === 'break_nook' ? 0.42 : 0.68,
+      },
       heroTileHalfW,
       surfaceHostLabel: null,
     };
@@ -1021,6 +1037,7 @@ export function buildPropSpecimenInputs(
       pedestalKind,
       surfacePedestalMode,
       windZone,
+      effectiveFootprint: { width: item.footprint.width, height: item.footprint.height },
       geometry,
       smartProps: [],
       decorProps: [placed],
@@ -1055,6 +1072,7 @@ export function buildPropSpecimenInputs(
         pedestalKind,
         surfacePedestalMode,
         windZone,
+        effectiveFootprint: { width: item.footprint.width, height: item.footprint.height },
         geometry,
         smartProps: [],
         decorProps: [placed],
@@ -1076,6 +1094,7 @@ export function buildPropSpecimenInputs(
       { x: 0, y: 0 },
       { rotation }
     );
+    const hostFp = dioramaPlacement.getSmartPropFootprint(hostInfo.archetypeId, rotation);
     const placed: PlacedDecorProp = {
       instanceId: `specimen-decor-${decorId}`,
       catalogId: decorId,
@@ -1096,11 +1115,16 @@ export function buildPropSpecimenInputs(
       pedestalKind,
       surfacePedestalMode,
       windZone,
+      effectiveFootprint: hostFp,
       geometry,
       smartProps: [hostSmartProp],
       decorProps: [placed],
       visibleWallFaces,
-      cameraFocusWorld: { wx: 0.5, wy: 0.5, wz: 0.92 },
+      cameraFocusWorld: {
+        wx: hostFp.width * 0.5,
+        wy: hostFp.height * 0.5,
+        wz: hostInfo.archetypeId === 'lounge_seat' ? 0.58 : 0.92,
+      },
       heroTileHalfW,
       surfaceHostLabel: hostInfo.label,
     };
@@ -1123,13 +1147,14 @@ export function buildPropSpecimenInputs(
       pedestalKind,
       surfacePedestalMode,
       windZone,
+      effectiveFootprint: rotatedItemFootprint,
       geometry,
       smartProps: [],
       decorProps: [placed],
       visibleWallFaces,
       cameraFocusWorld: {
-        wx: item.footprint.width * 0.5,
-        wy: item.footprint.height * 0.5,
+        wx: rotatedItemFootprint.width * 0.5,
+        wy: rotatedItemFootprint.height * 0.5,
         wz: 1.38,
       },
       heroTileHalfW,
@@ -1153,14 +1178,20 @@ export function buildPropSpecimenInputs(
     pedestalKind,
     surfacePedestalMode,
     windZone,
+    effectiveFootprint: rotatedItemFootprint,
     geometry,
     smartProps: [],
     decorProps: [placed],
     visibleWallFaces,
     cameraFocusWorld: {
-      wx: item.footprint.width * 0.5,
-      wy: item.footprint.height * 0.5,
-      wz: item.mountDomain === 'FLOOR_DECAL' ? 0.14 : 0.62,
+      wx: rotatedItemFootprint.width * 0.5,
+      wy: rotatedItemFootprint.height * 0.5,
+      wz:
+        item.mountDomain === 'FLOOR_DECAL'
+          ? 0.14
+          : decorId === 'bistro_chair_cushion'
+            ? 0.4
+            : 0.62,
     },
     heroTileHalfW,
     surfaceHostLabel: null,

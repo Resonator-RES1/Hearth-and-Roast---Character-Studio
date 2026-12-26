@@ -54,9 +54,3 @@ export {
   DioramaExportModal,
   type DioramaExportModalProps,
 } from './DioramaExportModal';
-
-export {
-  CutoutCleanupModal,
-  type CutoutCleanupModalProps,
-} from './CutoutCleanupModal';
-

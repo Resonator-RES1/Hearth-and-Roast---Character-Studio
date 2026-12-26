@@ -50,8 +50,8 @@ export interface SconceGlowAnchor3D {
 export type InkStrokeTier = 'heavy' | 'medium' | 'hairline';
 
 /** 3-Tier Ligne Claire Ink Stroke System canonical geometry metrics (§5) */
-export const INK_HEAVY_HALF_RADIUS = 0.018; // 0.036T chamfered 4-sided 3D ribbon
-export const INK_MEDIUM_HALF_RADIUS = 0.009; // 0.018T chamfered 4-sided 3D ribbon
+export const INK_HEAVY_HALF_RADIUS = 0.018; // 0.036T chamfered 4-sided 3D ribbon (outer silhouettes only)
+export const INK_MEDIUM_HALF_RADIUS = 0.0055; // 0.011T slim interior structural seam ribbon (rendered soft)
 export const INK_OUTWARD_CLEARANCE_BIAS = 0.006; // +0.006T outward along miter bisector
 export const INK_CORNER_FACE_BIAS = 0.004; // +0.004T along exposed corner face normal
 export const INK_ENDPOINT_WELD_EXT = 0.004; // 0.004T weld extension into piers/headers/collars

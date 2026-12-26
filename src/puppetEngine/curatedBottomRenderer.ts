@@ -20,6 +20,7 @@ import {
   sampleCapsuleHalfWidth,
   type CapsuleGeometryMetrics,
 } from './capsuleEngine';
+import { INNER_SEAM_ALPHA, INNER_SEAM_WIDTH_RATIO } from './constants';
 import {
   computeOutfitSeamAnchors,
   evalQuadraticSeamPoint,
@@ -44,20 +45,15 @@ function spineOffsetAtY(m: CapsuleGeometryMetrics, y: number, spineBend: number)
   return spineBend * 13.5 * u * u;
 }
 
-function strokeInk(ctx: CanvasRenderingContext2D, ink: string, sw: number): void {
+function strokeDetailMark(ctx: CanvasRenderingContext2D, ink: string, sw: number, alpha = INNER_SEAM_ALPHA): void {
+  ctx.save();
+  ctx.globalAlpha *= alpha;
   ctx.strokeStyle = ink;
-  ctx.lineWidth = sw;
+  ctx.lineWidth = Math.max(0.85, sw * INNER_SEAM_WIDTH_RATIO);
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
   ctx.stroke();
-}
-
-function strokeDetailMark(ctx: CanvasRenderingContext2D, ink: string, sw: number): void {
-  ctx.strokeStyle = ink;
-  ctx.lineWidth = Math.max(1.15, sw * 0.62);
-  ctx.lineJoin = 'round';
-  ctx.lineCap = 'round';
-  ctx.stroke();
+  ctx.restore();
 }
 
 function traceSeamCurve(
@@ -279,11 +275,11 @@ export function drawCuratedBottom(
         ctx.lineTo(topCx + topHw * 0.54, yTop + span * 0.38);
         strokeDetailMark(ctx, inkHex, sw);
         // Belt buckle accent centered on facing curve
+        ctx.beginPath();
+        ctx.rect(seamTopX - 3.6, seamTopPt.y + 1.0, 7.2, wbH - 1.8);
         ctx.fillStyle = accentHex;
-        ctx.fillRect(seamTopX - 3.6, seamTopPt.y + 1.0, 7.2, wbH - 1.8);
-        ctx.strokeStyle = inkHex;
-        ctx.lineWidth = Math.max(1.0, sw * 0.52);
-        ctx.strokeRect(seamTopX - 3.6, seamTopPt.y + 1.0, 7.2, wbH - 1.8);
+        ctx.fill();
+        strokeDetailMark(ctx, inkHex, sw);
       } else {
         const pkY = yTop + span * 0.36;
         ctx.beginPath();
@@ -458,17 +454,14 @@ export function drawCuratedBottom(
         ctx.moveTo(topCx + dirShift * 0.45 + f * topHw * 0.88, yTop + wbH + 1);
         ctx.lineTo(botCx + dirShift * 0.35 + f * botHw * 0.86, yBot - cuffH);
       }
-      ctx.strokeStyle = shadeHexLocal(inkHex, 14);
-      ctx.lineWidth = Math.max(1.05, sw * 0.48);
-      ctx.lineCap = 'round';
-      ctx.stroke();
+      strokeDetailMark(ctx, inkHex, sw, INNER_SEAM_ALPHA * 0.78);
 
       if (isFront) {
+        ctx.beginPath();
+        ctx.rect(seamTopX - 4.0, seamTopPt.y + 1.0, 8.0, wbH - 1.6);
         ctx.fillStyle = accentHex;
-        ctx.fillRect(seamTopX - 4.0, seamTopPt.y + 1.0, 8.0, wbH - 1.6);
-        ctx.strokeStyle = inkHex;
-        ctx.lineWidth = Math.max(1.0, sw * 0.52);
-        ctx.strokeRect(seamTopX - 4.0, seamTopPt.y + 1.0, 8.0, wbH - 1.6);
+        ctx.fill();
+        strokeDetailMark(ctx, inkHex, sw);
       } else {
         ctx.beginPath();
         for (const f of [-0.42, 0.4]) {
@@ -502,16 +495,16 @@ export function drawCuratedBottom(
 
   ctx.restore();
 
-  // Stroke Suppression Rule:
+  // Stroke Suppression Rule + Outer-Only Outline Rule:
   // - Untucked (default): SUPPRESS L07a's top-edge stroke so zero double outlines stack at the waist.
-  // - Tucked: ENABLE L07a's crisp top waistband stroke along masterWaistSeam (sw).
+  // - Tucked: ENABLE a soft inner waistband seam along masterWaistSeam (thick ink stays strictly on L06 outer silhouette).
   if (tucked) {
     ctx.beginPath();
     traceSeamCurve(ctx, masterWaist, true);
-    strokeInk(ctx, inkHex, sw);
+    strokeDetailMark(ctx, inkHex, sw * 1.15, INNER_SEAM_ALPHA * 1.15);
   }
 
-  // Rear waist sash bow for Tiered Jumper Skirt on NE/NW
+  // Rear waist sash bow for Tiered Jumper Skirt on NE/NW (interior garment detail -> soft seam)
   if (!isFront && style === 'overalls_skirt') {
     const bowPt = evalQuadraticSeamPoint(masterWaist, 0.52);
     const bx = bowPt.x + dirShift * 0.25;
@@ -521,13 +514,13 @@ export function drawCuratedBottom(
     ctx.ellipse(bx + 7.5, by, 7.2, 4.2, 0.22, 0, Math.PI * 2);
     ctx.fillStyle = accentHex;
     ctx.fill();
-    strokeInk(ctx, inkHex, sw * 0.82);
+    strokeDetailMark(ctx, inkHex, sw * 1.1, INNER_SEAM_ALPHA * 1.15);
 
     ctx.beginPath();
     ctx.arc(bx, by, 3.0, 0, Math.PI * 2);
     ctx.fillStyle = shadeHexLocal(accentHex, -12);
     ctx.fill();
-    strokeInk(ctx, inkHex, sw * 0.8);
+    strokeDetailMark(ctx, inkHex, sw * 1.1, INNER_SEAM_ALPHA * 1.15);
   }
 
   ctx.restore();

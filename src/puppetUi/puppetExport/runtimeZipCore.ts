@@ -6,6 +6,7 @@
  */
 
 import { CAST_PRESETS, RIG_VERSION } from '../../puppetEngine/constants';
+import { collectWardrobePaintedSnapshots } from '../../puppetEngine/paintedAssets';
 import type { CapsuleRigPreset } from '../../puppetEngine/types';
 import {
   buildStoreZip,
@@ -108,7 +109,7 @@ export interface Style4AdapterOptions {
   customPresets?: CapsuleRigPreset[];
   /** Optional explicit actor-id -> preset-id map */
   actorPresetOverrides?: Record<string, string>;
-  /** Enable die-cut cardstock sticker border (off by default per Style 4 spec) */
+  /** Enable subtle white die-cut paper cutout edge (enabled by default) */
   useStickerFilter?: boolean;
 }
 
@@ -397,7 +398,7 @@ export function createStyle4CapsuleAdapter(
         springs: state.springs,
       });
 
-      const useSticker = cardstock?.useStickerOutline ?? options.useStickerFilter ?? false;
+      const useSticker = cardstock?.useStickerOutline ?? options.useStickerFilter ?? true;
       if (useSticker) {
         sharedStickerBuffer = ensureStickerBuffer(sharedStickerBuffer, state.dpr);
       }
@@ -410,7 +411,8 @@ export function createStyle4CapsuleAdapter(
         clear: true,
         includeShadow: true,
         useStickerFilter: useSticker,
-        stickerColor: cardstock?.outlineColor ?? '#F7F1E5',
+        stickerColor: cardstock?.outlineColor ?? '#FCFAF5',
+        stickerRadius: cardstock?.outlinePx ?? 2.4,
         stickerBuffer: sharedStickerBuffer,
       });
 
@@ -504,10 +506,17 @@ Audit \`style4CapsuleAdapter.ts\` against your actual \`SimActor\` / \`Affordanc
 `;
 }
 
+export interface ExtraPuppetModuleSource {
+  file: string;
+  role: string;
+  content: string;
+}
+
 export interface RuntimeSourceFiles {
   typesTs: string;
   constantsTs: string;
   outfitSeamsTs?: string;
+  paintedAssetsTs?: string;
   expressionEngineTs: string;
   expressionRendererTs: string;
   capsuleEngineTs: string;
@@ -519,6 +528,8 @@ export interface RuntimeSourceFiles {
   wardrobeRandomizerTs?: string;
   animationSystemTs?: string;
   dioramaMathTs?: string;
+  /** Optional nested or newly split puppetEngine modules packaged at relative posix paths. */
+  extraModules?: readonly ExtraPuppetModuleSource[];
 }
 
 export function buildRuntimeIndexSource(sources?: Partial<RuntimeSourceFiles>): string {
@@ -529,6 +540,9 @@ export function buildRuntimeIndexSource(sources?: Partial<RuntimeSourceFiles>): 
   ];
   if (includeAll || sources?.outfitSeamsTs) {
     lines.push(`export * from './outfitSeams';`);
+  }
+  if (includeAll || sources?.paintedAssetsTs) {
+    lines.push(`export * from './paintedAssets';`);
   }
   lines.push(`export * from './expressionEngine';`);
   lines.push(`export * from './capsuleEngine';`);
@@ -591,6 +605,10 @@ export interface PuppetSystemModuleSummary {
  * and export packaging audit so newly opened sessions highlight updated files immediately.
  */
 export const PUPPET_RECENT_REVISION_HINTS: Readonly<Record<string, RecentRevisionHint>> = {
+  'paintedAssets.ts': {
+    status: 'added',
+    reason: 'New headless Pixel-to-Vector converter, compiled UV vector paths & handcrafted wardrobe catalog',
+  },
   'outfitSeams.ts': {
     status: 'added',
     reason: 'New shared 3-point Bézier waist, collar & armhole seam rig (L07a/L07b)',
@@ -690,6 +708,15 @@ export function buildPuppetExportModuleRecords(
           ),
         ]
       : []),
+    ...(sources.paintedAssetsTs
+      ? [
+          makeRecord(
+            'paintedAssets.ts',
+            'Deterministic Pixel-to-Vector converter & handcrafted wardrobe asset engine',
+            sources.paintedAssetsTs
+          ),
+        ]
+      : []),
     makeRecord(
       'expressionEngine.ts',
       'Deterministic facial/body expression presets, blink & eye-dart solver',
@@ -771,6 +798,15 @@ export function buildPuppetExportModuleRecords(
       : []),
   ];
 
+  if (sources.extraModules && sources.extraModules.length > 0) {
+    const existing = new Set(records.map((rec) => rec.file));
+    for (const extra of sources.extraModules) {
+      if (existing.has(extra.file)) continue;
+      existing.add(extra.file);
+      records.push(makeRecord(extra.file, extra.role, extra.content));
+    }
+  }
+
   return records;
 }
 
@@ -801,7 +837,12 @@ export function assembleRuntimeBundleEntries(
   const pushUnique = (preset: CapsuleRigPreset) => {
     if (seen.has(preset.id)) return;
     seen.add(preset.id);
-    mergedPresets.push(preset);
+    const snapshots = collectWardrobePaintedSnapshots(preset.wardrobe);
+    mergedPresets.push(
+      snapshots
+        ? { ...preset, wardrobe: { ...preset.wardrobe, paintedAssetSnapshots: snapshots } }
+        : preset
+    );
   };
 
   pushUnique(inputs.activePreset);

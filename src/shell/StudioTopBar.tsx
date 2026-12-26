@@ -3,7 +3,7 @@ import {
   ArrowLeft,
   Building2,
   Package,
-  Palette,
+  Paintbrush,
   UserRound,
   Volume2,
   VolumeX,
@@ -19,6 +19,7 @@ import type { StudioRouteId, StudioWorkbenchId } from './types';
 interface StudioTopBarProps {
   activeWorkbench: StudioWorkbenchId;
   onNavigate: (route: StudioRouteId) => void;
+  onPrefetchWorkbench?: (id: StudioWorkbenchId) => void;
 }
 
 const WORKBENCH_NAV_ITEMS: readonly {
@@ -27,10 +28,10 @@ const WORKBENCH_NAV_ITEMS: readonly {
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
-  { id: 'PUPPET', label: 'Puppet Studio', shortLabel: 'Puppets', icon: UserRound },
-  { id: 'ROOMS', label: 'Buildings & Rooms', shortLabel: 'Rooms', icon: Building2 },
-  { id: 'PROPS', label: 'Props & Assets', shortLabel: 'Props', icon: Package },
-  { id: 'SWATCHES', label: 'Swatches', shortLabel: 'Swatches', icon: Palette },
+  { id: 'ASSET_MAKER', label: 'Asset Maker', shortLabel: 'Assets', icon: Paintbrush },
+  { id: 'PUPPET', label: 'Cast Stage', shortLabel: 'Cast', icon: UserRound },
+  { id: 'ROOMS', label: 'Room Architect', shortLabel: 'Rooms', icon: Building2 },
+  { id: 'PROPS', label: 'Object Gallery', shortLabel: 'Objects', icon: Package },
 ];
 
 /**
@@ -40,6 +41,7 @@ const WORKBENCH_NAV_ITEMS: readonly {
 export const StudioTopBar: React.FC<StudioTopBarProps> = ({
   activeWorkbench,
   onNavigate,
+  onPrefetchWorkbench,
 }) => {
   const [muted, setMuted] = useState<boolean>(() => isStudioAudioMuted());
 
@@ -102,6 +104,8 @@ export const StudioTopBar: React.FC<StudioTopBarProps> = ({
               key={item.id}
               type="button"
               onClick={() => handleSelect(item.id)}
+              onPointerEnter={() => onPrefetchWorkbench?.(item.id)}
+              onFocus={() => onPrefetchWorkbench?.(item.id)}
               data-testid={`nav-workbench-${item.id.toLowerCase()}`}
               aria-current={active ? 'page' : undefined}
               className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1 rounded-md text-[11px] font-semibold transition-all whitespace-nowrap cursor-pointer ${

@@ -76,7 +76,7 @@ export function resolveTexturePackConfig(
   return {
     tileSize: Math.max(64, Math.min(512, Math.round(config?.tileSize ?? DEFAULT_TEXTURE_PACK_CONFIG.tileSize))),
     seedOffset: Math.round(config?.seedOffset ?? DEFAULT_TEXTURE_PACK_CONFIG.seedOffset),
-    seamOpacityScale: Math.max(0.2, Math.min(1.6, config?.seamOpacityScale ?? DEFAULT_TEXTURE_PACK_CONFIG.seamOpacityScale)),
+    seamOpacityScale: Math.max(0.0, Math.min(1.6, config?.seamOpacityScale ?? DEFAULT_TEXTURE_PACK_CONFIG.seamOpacityScale)),
     grainIntensity: Math.max(0.2, Math.min(1.8, config?.grainIntensity ?? DEFAULT_TEXTURE_PACK_CONFIG.grainIntensity)),
     toonBands: Math.max(2, Math.min(5, Math.round(config?.toonBands ?? DEFAULT_TEXTURE_PACK_CONFIG.toonBands))),
     shaderMode,

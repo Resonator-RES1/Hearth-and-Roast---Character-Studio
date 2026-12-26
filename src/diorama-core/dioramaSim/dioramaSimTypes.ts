@@ -431,6 +431,10 @@ export interface SmartPropArchetypeDef {
   category: SmartPropCategory;
   coinCost: number;
   isCore?: boolean;
+  /** Optional multi-tile footprint in world tiles (defaults to 1×1 when omitted) */
+  footprint?: { readonly width: number; readonly height: number };
+  /** Optional unrotated local seat-basin anchor relative to footprint center `(w*0.5, h*0.5)` */
+  seatLocalOffset?: { readonly x: number; readonly y: number; readonly z: number };
   /** True if this 1×1 prop fuses seamlessly with adjacent counter blocks via 4-bit cardinal bitmask */
   connectsCounter: boolean;
   /** Clean 0-dot / 1-dot / 2-dot interaction node contract */

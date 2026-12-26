@@ -83,6 +83,14 @@ export interface StudioArtStylePreset {
   readonly inkHex: number;
   readonly inkEnabledByDefault: boolean;
   readonly contourThicknessScale: number;
+  /** Design rule: thick #2B1B17 outlines are reserved strictly for outer silhouettes; inner seams use soft lines or none */
+  readonly outerContourOnlyHeavy: boolean;
+  /** Soft opacity for interior architectural/prop seams (0 = none, 0.25–0.40 = soft subtle line) */
+  readonly innerSeamOpacity: number;
+  /** Relative stroke thickness for interior seams vs outer silhouette contours */
+  readonly innerSeamThicknessRatio: number;
+  /** Softness multiplier for interior mortar/plank/tile seams baked into procedural textures */
+  readonly textureSeamScale: number;
   readonly valueSeparation: ValueSeparationMode;
   readonly defaultShaderMode: StudioShaderPresetMode;
   readonly edgeDefinition: EdgeDefinitionMode;
@@ -93,6 +101,10 @@ export interface StudioArtStylePreset {
 
 export interface StyleOverridePatch {
   contourThicknessScale?: number;
+  outerContourOnlyHeavy?: boolean;
+  innerSeamOpacity?: number;
+  innerSeamThicknessRatio?: number;
+  textureSeamScale?: number;
   defaultShaderMode?: StudioShaderPresetMode;
   valueSeparation?: ValueSeparationMode;
   edgeDefinition?: EdgeDefinitionMode;
@@ -160,7 +172,7 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     label: 'Hearth & Roast Default',
     shortLabel: 'Default',
     description:
-      'Uniform #2B1B17 espresso contours, clean 2-tone value separation, and aligned cutaway/arch/dado seams across 90° camera snaps.',
+      'Thick #2B1B17 espresso contours strictly on outer silhouettes, soft minimal inner seams, and clean 2-tone value separation across 90° camera snaps.',
     scope: 'architecture_and_props',
     isDefault: true,
     recommendedFor: [
@@ -175,6 +187,10 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     inkHex: 0x2b1b17,
     inkEnabledByDefault: true,
     contourThicknessScale: 1.0,
+    outerContourOnlyHeavy: true,
+    innerSeamOpacity: 0.30,
+    innerSeamThicknessRatio: 0.38,
+    textureSeamScale: 0.45,
     valueSeparation: 'two_tone_crisp',
     defaultShaderMode: 'ligne_claire',
     edgeDefinition: 'uniform_espresso',
@@ -187,7 +203,7 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     label: 'Blocky Toy-Diorama',
     shortLabel: 'Toy-Diorama',
     description:
-      'Faceted, modular planes with crisp edge definition that bridge 2D billboards and 3D lots without alphaTest shimmer.',
+      'Faceted modular planes with crisp outer silhouette contours and whisper-soft inner leaf/plane seams without alphaTest shimmer.',
     scope: 'foliage_override',
     isDefault: false,
     recommendedFor: ['foliage', 'diorama_props', 'planters', 'trees', 'shrubs'],
@@ -195,6 +211,10 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     inkHex: 0x2b1b17,
     inkEnabledByDefault: true,
     contourThicknessScale: 1.08,
+    outerContourOnlyHeavy: true,
+    innerSeamOpacity: 0.24,
+    innerSeamThicknessRatio: 0.34,
+    textureSeamScale: 0.42,
     valueSeparation: 'faceted_planes',
     defaultShaderMode: 'ligne_claire',
     edgeDefinition: 'crisp_beveled',
@@ -207,7 +227,7 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     label: 'Layered Cut-Paper Collage',
     shortLabel: 'Cut-Paper',
     description:
-      'Secondary organic contrast with stacked cardstock depth accents for botanical cards and subtle foreground layering.',
+      'Secondary organic contrast with thick outer paper-cut contours and stacked cardstock depth accents for botanical cards.',
     scope: 'accent_contrast',
     isDefault: false,
     recommendedFor: ['organic_accents', 'wall_botanicals', 'foreground_framing'],
@@ -215,6 +235,10 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     inkHex: 0x2b1b17,
     inkEnabledByDefault: true,
     contourThicknessScale: 0.92,
+    outerContourOnlyHeavy: true,
+    innerSeamOpacity: 0.22,
+    innerSeamThicknessRatio: 0.32,
+    textureSeamScale: 0.38,
     valueSeparation: 'paper_layered',
     defaultShaderMode: 'clay_matte',
     edgeDefinition: 'cardstock_step',
@@ -227,7 +251,7 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     label: 'Storybook Gouache',
     shortLabel: 'Gouache',
     description:
-      'Optional soft-shaded preset preserving the Hearth & Roast palette with gentle tonal rolloff for look-dev comparisons.',
+      'Optional soft-shaded preset preserving the Hearth & Roast palette with thick outer contours and gentle inner tonal rolloff.',
     scope: 'optional',
     isDefault: false,
     recommendedFor: ['look_dev_comparison', 'marketing_renders'],
@@ -235,6 +259,10 @@ export const STUDIO_STYLE_PRESETS: Record<StudioArtStyleId, StudioArtStylePreset
     inkHex: 0x2b1b17,
     inkEnabledByDefault: true,
     contourThicknessScale: 0.85,
+    outerContourOnlyHeavy: true,
+    innerSeamOpacity: 0.26,
+    innerSeamThicknessRatio: 0.36,
+    textureSeamScale: 0.48,
     valueSeparation: 'soft_gouache',
     defaultShaderMode: 'gouache_phong',
     edgeDefinition: 'soft_ink',
@@ -322,6 +350,27 @@ export function sanitizeStyleOverridePatch(raw: unknown): StyleOverridePatch | u
   ) {
     patch.contourThicknessScale = Math.max(0.4, Math.min(2.0, obj.contourThicknessScale));
   }
+  if (typeof obj.outerContourOnlyHeavy === 'boolean') {
+    patch.outerContourOnlyHeavy = obj.outerContourOnlyHeavy;
+  }
+  if (
+    typeof obj.innerSeamOpacity === 'number' &&
+    Number.isFinite(obj.innerSeamOpacity)
+  ) {
+    patch.innerSeamOpacity = Math.max(0, Math.min(1, obj.innerSeamOpacity));
+  }
+  if (
+    typeof obj.innerSeamThicknessRatio === 'number' &&
+    Number.isFinite(obj.innerSeamThicknessRatio)
+  ) {
+    patch.innerSeamThicknessRatio = Math.max(0.15, Math.min(1, obj.innerSeamThicknessRatio));
+  }
+  if (
+    typeof obj.textureSeamScale === 'number' &&
+    Number.isFinite(obj.textureSeamScale)
+  ) {
+    patch.textureSeamScale = Math.max(0, Math.min(1.5, obj.textureSeamScale));
+  }
   if (
     typeof obj.defaultShaderMode === 'string' &&
     VALID_SHADER_MODES.has(obj.defaultShaderMode as StudioShaderPresetMode)
@@ -397,6 +446,10 @@ export function resolveEffectiveStyle(options: {
     palette,
     inkHex: ov.palette?.ink ? parseHexColorInt(ov.palette.ink, base.inkHex) : base.inkHex,
     contourThicknessScale: ov.contourThicknessScale ?? base.contourThicknessScale,
+    outerContourOnlyHeavy: ov.outerContourOnlyHeavy ?? base.outerContourOnlyHeavy,
+    innerSeamOpacity: ov.innerSeamOpacity ?? base.innerSeamOpacity,
+    innerSeamThicknessRatio: ov.innerSeamThicknessRatio ?? base.innerSeamThicknessRatio,
+    textureSeamScale: ov.textureSeamScale ?? base.textureSeamScale,
     defaultShaderMode: ov.defaultShaderMode ?? base.defaultShaderMode,
     valueSeparation: ov.valueSeparation ?? base.valueSeparation,
     edgeDefinition: ov.edgeDefinition ?? base.edgeDefinition,
@@ -428,6 +481,10 @@ export function createStylePresetMetadata(options: {
     defaultStyleId: getDefaultStyleIdForAsset(options.isFoliage),
     overridden: isStylePresetOverridden(options.styleId, options.styleOverride, options.isFoliage),
     palette: resolved.palette,
+    outerContourOnlyHeavy: resolved.outerContourOnlyHeavy,
+    innerSeamOpacity: resolved.innerSeamOpacity,
+    innerSeamThicknessRatio: resolved.innerSeamThicknessRatio,
+    textureSeamScale: resolved.textureSeamScale,
     valueSeparation: resolved.valueSeparation,
     edgeDefinition: resolved.edgeDefinition,
     foliageMode: resolved.foliageMode,

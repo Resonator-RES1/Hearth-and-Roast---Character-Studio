@@ -231,6 +231,7 @@ export async function createDioramaViewportEngine(
   let isPlaying = true;
   let hasAnimatedHandles = false;
   let rafId: number | null = null;
+  let pendingRenderRafId: number | null = null;
   let lastRafTime = 0;
   let destroyed = false;
 
@@ -496,12 +497,30 @@ export async function createDioramaViewportEngine(
     syncLampAnchor();
   };
 
+  const cancelPendingRender = () => {
+    if (pendingRenderRafId !== null) {
+      cancelAnimationFrame(pendingRenderRafId);
+      pendingRenderRafId = null;
+    }
+  };
+
   const renderNow = () => {
     if (destroyed) return;
+    cancelPendingRender();
     app.render();
   };
 
+  const scheduleRender = () => {
+    if (destroyed || rafId !== null || pendingRenderRafId !== null) return;
+    pendingRenderRafId = requestAnimationFrame(() => {
+      pendingRenderRafId = null;
+      if (destroyed) return;
+      app.render();
+    });
+  };
+
   const stopAnimLoop = () => {
+    cancelPendingRender();
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -556,7 +575,7 @@ export async function createDioramaViewportEngine(
   const handleResize = () => {
     if (destroyed) return;
     applyCamera();
-    renderNow();
+    scheduleRender();
     emitProjectedAnchors(true);
   };
 
@@ -610,7 +629,7 @@ export async function createDioramaViewportEngine(
     applyBlueprintMaterials();
     applyBlueprintTransforms();
     applyCamera();
-    renderNow();
+    scheduleRender();
     emitProjectedAnchors(true);
     startAnimLoopIfNeeded();
   };
@@ -627,12 +646,13 @@ export async function createDioramaViewportEngine(
     const isCompactSurface =
       inputs.pedestalKind === 'surface_counter' && inputs.surfacePedestalMode === 'compact_plinth';
 
+    const stageFootprint = inputs.effectiveFootprint;
     const compassRadius = isCompactSurface
       ? 0.85
-      : Math.max(inputs.item.footprint.width, inputs.item.footprint.height) * 0.82 + 1.05;
+      : Math.max(stageFootprint.width, stageFootprint.height) * 0.82 + 1.05;
     const compassGroup = buildStageCompassRing(
-      inputs.item.footprint.width * 0.5,
-      inputs.item.footprint.height * 0.5,
+      stageFootprint.width * 0.5,
+      stageFootprint.height * 0.5,
       compassRadius
     );
     activeGroups.push(compassGroup);
@@ -641,7 +661,7 @@ export async function createDioramaViewportEngine(
     if (showPedestal) {
       const pedestalGroup = buildAdaptivePropPedestal(
         inputs.pedestalKind,
-        inputs.item.footprint,
+        stageFootprint,
         registry,
         enableShadows,
         { surfaceCompact: isCompactSurface, showInkLines: showInkLinesState }
@@ -699,7 +719,7 @@ export async function createDioramaViewportEngine(
     }
 
     applyCamera();
-    renderNow();
+    scheduleRender();
     emitProjectedAnchors(true);
     startAnimLoopIfNeeded();
     return handleCount;
@@ -745,7 +765,7 @@ export async function createDioramaViewportEngine(
       if (destroyed) return;
       lastCameraParams = params;
       applyCamera();
-      renderNow();
+      scheduleRender();
       emitProjectedAnchors();
     },
 
@@ -800,7 +820,7 @@ export async function createDioramaViewportEngine(
       if (hasAnimatedHandles) {
         animator.tick(0, rig.phase01, rig.nightWarmth);
       }
-      renderNow();
+      scheduleRender();
     },
 
     setTexturePackConfig(config) {
@@ -811,7 +831,7 @@ export async function createDioramaViewportEngine(
           applyLightingToRegistry(lastLighting);
         }
         applyBlueprintMaterials();
-        renderNow();
+        scheduleRender();
         return;
       }
       // Detach active meshes BEFORE disposing old materials & textures so @pixi/3d
@@ -829,7 +849,7 @@ export async function createDioramaViewportEngine(
       } else if (prevProp) {
         mountPropInternal(prevProp.inputs, prevProp.showPedestal);
       } else {
-        renderNow();
+        scheduleRender();
       }
     },
 
@@ -838,14 +858,14 @@ export async function createDioramaViewportEngine(
       activeStyleId = styleId;
       activeStyleOverride = styleOverride;
       registry.setStylePreset(styleId, styleOverride);
-      renderNow();
+      scheduleRender();
     },
 
     setInkLinesVisible(visible) {
       if (destroyed) return;
       showInkLinesState = visible;
       syncInkLinesVisibility();
-      renderNow();
+      scheduleRender();
     },
 
     setAnimationPlaying(playing) {
@@ -870,7 +890,7 @@ export async function createDioramaViewportEngine(
 
       applyBlueprintMaterials();
       applyBlueprintTransforms();
-      renderNow();
+      scheduleRender();
       if (blueprintActive) {
         emitProjectedAnchors(!wasActive);
       } else if (wasActive) {

@@ -7,7 +7,8 @@ export function useLayerStack(
   activeView: ActiveViewFilter,
   pushToast: (msg: string) => void,
   hatEquipped = false,
-  tucked = false
+  tucked = false,
+  twoHandedProp = false
 ) {
   const [hiddenLayers, setHiddenLayers] = useState<Set<CapsuleLayerId>>(() => new Set());
   const [soloLayers, setSoloLayers] = useState<Set<CapsuleLayerId>>(() => new Set());
@@ -26,8 +27,9 @@ export function useLayerStack(
       solveCapsuleDepthOrder(inspectDir, userLayerOrder, useManualOrderOverride, {
         hatEquipped,
         tucked,
+        twoHandedProp,
       }),
-    [inspectDir, userLayerOrder, useManualOrderOverride, hatEquipped, tucked]
+    [inspectDir, userLayerOrder, useManualOrderOverride, hatEquipped, tucked, twoHandedProp]
   );
 
   const handleToggleLayerHidden = useCallback((id: CapsuleLayerId) => {

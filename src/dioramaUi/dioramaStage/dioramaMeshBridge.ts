@@ -341,9 +341,11 @@ export function mountCompiledRoomMeshes(
   }
 
   // 3. 3-Tier Ligne Claire ink stroke batches:
-  //    - Tier 1 Heavy (0.036T) & Tier 2 Medium (0.018T) chamfered 3D ink ribbons
-  //    - Tier 3 Hairline (1px WebGL line-list) for floor tile grids & open-zone inlays
+  //    - Tier 1 Heavy (0.036T, opaque ink_line) strictly for outer architectural silhouettes
+  //    - Tier 2 Soft Seam (0.011T, translucent ink_soft_seam) for interior structural seams
+  //    - Tier 3 Hairline (1px WebGL line-list, whisper-soft ink_hairline) for floor grids
   const inkLineMat = registry.getMaterial('ink_line');
+  const inkSoftSeamMat = registry.getMaterial('ink_soft_seam');
   const inkHeavyMesh = mountAuxBatch(
     meshes.inkHeavyBatch,
     inkLineMat,
@@ -358,7 +360,7 @@ export function mountCompiledRoomMeshes(
   }
   const inkMediumMesh = mountAuxBatch(
     meshes.inkMediumBatch,
-    inkLineMat,
+    inkSoftSeamMat,
     group.root,
     group.ownedGeometries,
     false,
@@ -556,7 +558,20 @@ export function mountCompiledSmartProps(
     });
   }
 
-  if (compiled.inkLines.segmentCount > 0) {
+  if (compiled.inkOuterBatch && compiled.inkOuterBatch.triangleCount > 0) {
+    const outerMesh = mountAuxBatch(
+      compiled.inkOuterBatch,
+      registry.getMaterial('ink_line'),
+      group.root,
+      group.ownedGeometries,
+      false,
+      false
+    );
+    if (outerMesh) {
+      outerMesh.visible = showInkLines;
+      group.inkLineMeshes.push(outerMesh);
+    }
+  } else if (compiled.inkLines.segmentCount > 0) {
     const lineGeom = new Geometry3D({
       positions: compiled.inkLines.positions,
       topology: 'line-list',
@@ -571,6 +586,23 @@ export function mountCompiledSmartProps(
     lineMesh.visible = showInkLines;
     group.inkLineMeshes.push(lineMesh);
     group.root.addChild(lineMesh);
+  }
+
+  if (compiled.softSeamLines.segmentCount > 0) {
+    const seamGeom = new Geometry3D({
+      positions: compiled.softSeamLines.positions,
+      topology: 'line-list',
+    });
+    group.ownedGeometries.push(seamGeom);
+    const seamMesh = new Mesh3D({
+      geometry: seamGeom,
+      material: registry.getMaterial('ink_soft_seam'),
+      castShadow: false,
+      receiveShadow: false,
+    });
+    seamMesh.visible = showInkLines;
+    group.inkLineMeshes.push(seamMesh);
+    group.root.addChild(seamMesh);
   }
 
   return group.finalize();
@@ -669,13 +701,26 @@ export function buildAdaptivePropPedestal(
     const eaveHalf = 0.27; // 0.54T eave header
     const pierHalf = 0.31; // 0.62T flanking piers
     // Proportioned butter-cream plaster wall vignette spanning x in [-0.62, 1.62], y in [-0.225, +0.225], z in [0, 3.35]
-    collector.addBox('cream_panel', -0.62, -wallHalf, 0.0, 1.62, wallHalf, 3.32, { inkVerts: true });
+    collector.addBox('cream_panel', -0.62, -wallHalf, 0.0, 1.62, wallHalf, 3.32, {
+      inkVerts: true,
+      inkTier: 'seam',
+    });
     // Continuous 0.54T top eave header & flat 1.00T lower dado band (zero chair rail)
-    collector.addBox('oak_dark', -0.68, -eaveHalf, 3.32, 1.68, eaveHalf, 3.52, { topMat: 'oak_top', inkTop: true });
+    collector.addBox('oak_dark', -0.68, -eaveHalf, 3.32, 1.68, eaveHalf, 3.52, {
+      topMat: 'oak_top',
+      inkTop: true,
+      inkTier: 'seam',
+    });
     collector.addBox('oak_dark', -0.62, -dadoFace, 0.0, 1.62, dadoFace, 1.0);
     // Flanking 0.62T framing piers
-    collector.addBox('oak_dark', -0.78, -pierHalf, 0.0, -0.58, pierHalf, 3.52, { inkVerts: true });
-    collector.addBox('oak_dark', 1.58, -pierHalf, 0.0, 1.78, pierHalf, 3.52, { inkVerts: true });
+    collector.addBox('oak_dark', -0.78, -pierHalf, 0.0, -0.58, pierHalf, 3.52, {
+      inkVerts: true,
+      inkTier: 'seam',
+    });
+    collector.addBox('oak_dark', 1.58, -pierHalf, 0.0, 1.78, pierHalf, 3.52, {
+      inkVerts: true,
+      inkTier: 'seam',
+    });
 
     // Subtle 0.5T x 0.5T wall sub-grid reference lines flush at 0.225T + 0.024T
     const faceY = wallHalf + 0.024;
@@ -691,17 +736,24 @@ export function buildAdaptivePropPedestal(
     const beamEndX = cx + Math.max(0.75, footprint.width * 0.52 + 0.30);
     // Cut-stone post footing + vertical umber timber post
     collector.addBox('espresso_metal', postX - 0.14, cy - 0.14, 0.0, postX + 0.14, cy + 0.14, 0.16);
-    collector.addBox('oak_dark', postX - 0.11, cy - 0.11, 0.16, postX + 0.11, cy + 0.11, 2.66, { inkVerts: true });
+    collector.addBox('oak_dark', postX - 0.11, cy - 0.11, 0.16, postX + 0.11, cy + 0.11, 2.66, {
+      inkVerts: true,
+      inkTier: 'seam',
+    });
     // Overhead horizontal honey-oak cantilever beam
     collector.addBox('oak_top', postX - 0.15, cy - 0.10, 2.48, beamEndX, cy + 0.10, 2.66, {
       inkTop: true,
       inkVerts: true,
+      inkTier: 'seam',
     });
     // True diagonal oak knee brace using addRod
     collector.addRod('oak_dark', postX + 0.06, cy, 1.98, postX + 0.56, cy, 2.50, 0.068, 0.068, 6);
     // Wrought-iron corner strap + brass suspension collar at prop center
     collector.addBox('espresso_metal', postX - 0.13, cy - 0.125, 2.46, postX + 0.13, cy + 0.125, 2.68);
-    collector.addBox('prop_brass', cx - 0.08, cy - 0.12, 2.45, cx + 0.08, cy + 0.12, 2.69, { inkTop: true });
+    collector.addBox('prop_brass', cx - 0.08, cy - 0.12, 2.45, cx + 0.08, cy + 0.12, 2.69, {
+      inkTop: true,
+      inkTier: 'seam',
+    });
   }
 
   const compiledRig = collector.finalize();
@@ -724,21 +776,35 @@ export function buildAdaptivePropPedestal(
     );
   }
 
-  if (compiledRig.inkLines.segmentCount > 0) {
-    const lineGeom = new Geometry3D({
-      positions: compiledRig.inkLines.positions,
+  if (compiledRig.inkOuterBatch && compiledRig.inkOuterBatch.triangleCount > 0) {
+    const outerMesh = mountAuxBatch(
+      compiledRig.inkOuterBatch,
+      registry.getMaterial('ink_line'),
+      group.root,
+      group.ownedGeometries,
+      false,
+      false
+    );
+    if (outerMesh) {
+      outerMesh.visible = showInkLines;
+      group.inkLineMeshes.push(outerMesh);
+    }
+  }
+  if (compiledRig.softSeamLines.segmentCount > 0) {
+    const seamGeom = new Geometry3D({
+      positions: compiledRig.softSeamLines.positions,
       topology: 'line-list',
     });
-    group.ownedGeometries.push(lineGeom);
-    const lineMesh = new Mesh3D({
-      geometry: lineGeom,
-      material: registry.getMaterial('ink_line'),
+    group.ownedGeometries.push(seamGeom);
+    const seamMesh = new Mesh3D({
+      geometry: seamGeom,
+      material: registry.getMaterial('ink_soft_seam'),
       castShadow: false,
       receiveShadow: false,
     });
-    lineMesh.visible = showInkLines;
-    group.inkLineMeshes.push(lineMesh);
-    group.root.addChild(lineMesh);
+    seamMesh.visible = showInkLines;
+    group.inkLineMeshes.push(seamMesh);
+    group.root.addChild(seamMesh);
   }
 
   if (subGridVerts.length > 0) {

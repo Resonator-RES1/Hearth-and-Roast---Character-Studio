@@ -8,8 +8,9 @@ import {
   RIG_VERSION,
   sanitizeWardrobeConfig,
 } from './constants';
-import { solveCapsuleDepthOrder } from './capsuleEngine';
+import { isTwoHandedPropStyle, solveCapsuleDepthOrder } from './capsuleEngine';
 import { clampExpressionConfig } from './expressionEngine';
+import { collectWardrobePaintedSnapshots, sanitizePaintedPiece } from './paintedAssets';
 import type {
   AnimPresetId,
   CapsuleLayerId,
@@ -48,13 +49,15 @@ export interface ExportCapsuleInputs {
 /** Builds the canonical Hearth & Roast Style 4 Capsule Rig JSON preset (rigVersion: "style4-capsule-v1") */
 export function buildCapsuleRigPresetPayload(inputs: ExportCapsuleInputs) {
   const hatEquipped = inputs.wardrobe.hatStyle !== 'none';
+  const tucked = Boolean(inputs.wardrobe.tucked);
+  const twoHandedProp = isTwoHandedPropStyle(inputs.wardrobe.mainPropStyle);
   const depthTables = Object.fromEntries(
     DIRECTIONS.map((dir) => {
       const res = solveCapsuleDepthOrder(
         dir,
         inputs.userLayerOrder,
         inputs.useManualOrderOverride,
-        { hatEquipped }
+        { hatEquipped, tucked, twoHandedProp }
       );
       return [
         dir,
@@ -79,6 +82,12 @@ export function buildCapsuleRigPresetPayload(inputs: ExportCapsuleInputs) {
     opacity: inputs.layerOpacity[m.id] ?? 1,
   }));
 
+  const paintedAssetSnapshots = collectWardrobePaintedSnapshots(inputs.wardrobe);
+  const exportedWardrobe: CapsuleWardrobeConfig = {
+    ...inputs.wardrobe,
+    ...(paintedAssetSnapshots ? { paintedAssetSnapshots } : {}),
+  };
+
   return {
     rigVersion: RIG_VERSION,
     studio: 'Hearth & Roast Style 4 Capsule Rig Studio',
@@ -88,7 +97,7 @@ export function buildCapsuleRigPresetPayload(inputs: ExportCapsuleInputs) {
     role: inputs.presetMeta?.role ?? 'custom',
     finish: inputs.finish,
     proportions: { ...inputs.proportions },
-    wardrobe: { ...inputs.wardrobe },
+    wardrobe: exportedWardrobe,
     physics: { ...inputs.physics },
     pose: { ...inputs.pose },
     ...(inputs.expression ? { expression: { ...inputs.expression } } : {}),
@@ -147,6 +156,15 @@ export function parseCapsuleRigPresetJson(jsonText: string): {
   const wardrobe: CapsuleWardrobeConfig = sanitizeWardrobeConfig(
     obj.wardrobe as Partial<CapsuleWardrobeConfig>
   );
+  if (wardrobe.paintedAssetSnapshots) {
+    const cleanSnapshots: NonNullable<CapsuleWardrobeConfig['paintedAssetSnapshots']> = {};
+    for (const [k, rawPiece] of Object.entries(wardrobe.paintedAssetSnapshots)) {
+      const clean = sanitizePaintedPiece(rawPiece);
+      if (clean) cleanSnapshots[k] = clean;
+    }
+    wardrobe.paintedAssetSnapshots =
+      Object.keys(cleanSnapshots).length > 0 ? cleanSnapshots : undefined;
+  }
 
   const physics: CapsulePhysicsConfig = {
     ...DEFAULT_PHYSICS,

@@ -5,8 +5,8 @@
  * - Construct `new Application()`, await `app.init({ ... })`, never touch `app.canvas` before init resolves.
  * - React StrictMode safe teardown chained onto initPromise with `releaseGlobalResources: true`.
  * - Single GPU WebGL/Canvas Application hosting BOTH:
- *     1. 2D Stage Layer: cached drafting-grid `Sprite` + live Style 4 puppet `Sprite` with GPU
- *        `OutlineFilter` (from `pixi-filters`) for die-cut cream cardstock mode.
+ *     1. 2D Stage Layer: cached drafting-grid `Sprite` + native HiDPI Style 4 puppet `Sprite`
+ *        (die-cut cream paper cutout is rendered directly behind the vector character at full DPR).
  *     2. 3D Diorama Layer (`@pixi/3d` `View3D`): warm walnut & brass turntable plinth, isometric
  *        slate café floor, directional sunlight + hemisphere fill, `OrbitCamera` (`autoUpdate: false`),
  *        and a real-time cylindrical `Sprite3D` puppet billboard whose 4-way facing automatically
@@ -34,7 +34,6 @@ import {
   View3D,
 } from '@pixi/3d';
 import { OrbitCamera } from '@pixi/3d/extras';
-import { OutlineFilter } from 'pixi-filters';
 import {
   computeDioramaSpriteHeight,
   detectRendererCapabilities,
@@ -73,7 +72,7 @@ export interface PixiStageInstance {
   destroy: () => void;
 }
 
-const PUPPET_3D_TEX_SIZE = 320;
+const PUPPET_3D_TEX_SIZE = 512;
 
 export async function createPixiStudioStage(
   hostElement: HTMLElement,
@@ -152,14 +151,8 @@ export async function createPixiStudioStage(
   overlay2dSprite.label = 'overlay-2d-layer';
   stage2dRoot.addChild(overlay2dSprite);
 
-  // GPU cardstock die-cut outline filter via pixi-filters (replaces 10 CPU drawImage passes)
-  const stickerOutlineFilter = new OutlineFilter({
-    thickness: 4,
-    color: 0xf7f1e5,
-    quality: capabilities.isSoftwareGl ? 0.2 : 0.35,
-    alpha: 1,
-  });
-  stickerOutlineFilter.padding = 8;
+  // Keep puppet2dSprite filter-free so WebGL renders the HiDPI CanvasSource 1:1
+  // without routing the entire sprite through a 1x filter FBO.
 
   // Track backdrop CanvasSource so we only swap textures when the static backdrop rebuilds
   let backdropTexture: Texture | null = null;
@@ -448,14 +441,11 @@ export async function createPixiStudioStage(
       }
     },
 
-    setStickerOutline(enabled: boolean, scale: number) {
+    setStickerOutline(_enabled: boolean, _scale: number) {
       if (destroyed) return;
-      if (enabled) {
-        stickerOutlineFilter.thickness = Math.max(2, Math.min(8, Math.round(4.0 * scale)));
-        if (!puppet2dSprite.filters || puppet2dSprite.filters.length === 0) {
-          puppet2dSprite.filters = [stickerOutlineFilter];
-        }
-      } else if (puppet2dSprite.filters && puppet2dSprite.filters.length > 0) {
+      // Paper cutout contour is rendered at full native DPR inside capsuleRenderer
+      // so puppet2dSprite stays filter-free and never downsamples through a 1x FBO.
+      if (puppet2dSprite.filters && puppet2dSprite.filters.length > 0) {
         puppet2dSprite.filters = [];
       }
     },
@@ -544,11 +534,6 @@ export async function createPixiStudioStage(
       if (backdropTexture) {
         backdropTexture.destroy(true);
         backdropTexture = null;
-      }
-      try {
-        stickerOutlineFilter.destroy();
-      } catch {
-        // Non-fatal filter teardown
       }
       grid2dTexture.destroy(true);
       puppet2dTexture.destroy(true);

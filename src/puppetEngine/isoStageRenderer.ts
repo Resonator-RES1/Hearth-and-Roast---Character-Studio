@@ -335,16 +335,36 @@ export function drawIsoGridUnderlayForCell(
     ctx.fill();
   }
 
-  // 4. Optional wooden stool indicator directly behind puppet in Sit & Sip
+  // 4. Bean-ergonomic curved nest pouf cradle directly beneath puppet in Sit & Sip
   if (isSitting) {
-    const sw = 44 * vp.puppetScale;
-    const sh = 14 * vp.puppetScale;
-    ctx.fillStyle = 'rgba(182, 131, 86, 0.22)';
-    ctx.strokeStyle = 'rgba(227, 178, 97, 0.52)';
+    const s = vp.puppetScale;
+    const rx = 28 * s;
+    const ry = 11.5 * s;
+    const cy = vp.originY - 3 * s;
+
+    // Grounded curved oak cradle collar
+    ctx.fillStyle = 'rgba(138, 95, 62, 0.28)';
+    ctx.strokeStyle = 'rgba(227, 178, 97, 0.58)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.roundRect(vp.originX - sw * 0.5, vp.originY - sh - 3 * vp.puppetScale, sw, sh, 4 * vp.puppetScale);
+    ctx.ellipse(vp.originX, cy + 2 * s, rx, ry, 0, 0, Math.PI * 2);
     ctx.fill();
+    ctx.stroke();
+
+    // Plump cupped terracotta mochi bean-pouf rim
+    ctx.fillStyle = 'rgba(200, 90, 58, 0.24)';
+    ctx.strokeStyle = 'rgba(235, 146, 114, 0.56)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    ctx.ellipse(vp.originX, cy - 3.5 * s, rx * 0.86, ry * 0.78, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    // Subtle cupped inner nest ring where the rounded bean hem settles
+    ctx.strokeStyle = 'rgba(247, 241, 229, 0.34)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.ellipse(vp.originX, cy - 4 * s, rx * 0.52, ry * 0.45, 0, 0, Math.PI * 2);
     ctx.stroke();
   }
 

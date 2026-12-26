@@ -7,6 +7,11 @@ import {
   Unlink2,
 } from 'lucide-react';
 import {
+  DEFAULT_POSE,
+  DEFAULT_PROPORTIONS,
+  QUICK_POSE_PRESETS,
+} from '../puppetEngine/constants';
+import {
   EXPRESSION_EYE_SHAPE_OPTIONS,
   EXPRESSION_MOUTH_SHAPE_OPTIONS,
   EXPRESSION_PRESET_BY_ID,
@@ -15,11 +20,13 @@ import {
 } from '../puppetEngine/expressionEngine';
 import { StudioSlider } from '../shell';
 import type {
+  CapsulePoseConfig,
   ExpressionConfig,
   ExpressionPresetId,
+  LookTargetOffset,
 } from '../puppetEngine/types';
 
-type ExpressionTab = 'MOODS' | 'FACE' | 'BODY';
+type ExpressionTab = 'MOODS' | 'FACE' | 'BODY' | 'POSE';
 
 interface ExpressionPanelProps {
   expression: ExpressionConfig;
@@ -27,6 +34,16 @@ interface ExpressionPanelProps {
   onUpdateExpression: (patch: Partial<ExpressionConfig>) => void;
   onCheckpoint?: () => void;
   onReset: () => void;
+  // Absorbed Pose & 2.5D controls
+  pose: CapsulePoseConfig;
+  onUpdatePose: (patch: Partial<CapsulePoseConfig>) => void;
+  onResetPose: () => void;
+  faceParallax: number;
+  onUpdateFaceParallax: (val: number) => void;
+  lookAtEnabled: boolean;
+  lookAtTarget: LookTargetOffset;
+  onToggleLookAt: () => void;
+  onChangeLookAtTarget: (target: LookTargetOffset) => void;
 }
 
 const MOOD_GROUPS: {
@@ -45,6 +62,15 @@ export function ExpressionPanel({
   onUpdateExpression,
   onCheckpoint,
   onReset,
+  pose,
+  onUpdatePose,
+  onResetPose,
+  faceParallax,
+  onUpdateFaceParallax,
+  lookAtEnabled,
+  lookAtTarget,
+  onToggleLookAt,
+  onChangeLookAtTarget,
 }: ExpressionPanelProps) {
   const [tab, setTab] = useState<ExpressionTab>('MOODS');
   const [lockSymmetry, setLockSymmetry] = useState<boolean>(true);
@@ -138,14 +164,15 @@ export function ExpressionPanel({
         {/* Sub-tabs */}
         <div
           role="tablist"
-          aria-label="Expression controls"
-          className="grid grid-cols-3 gap-1 p-1 rounded-lg bg-[#0A1112] border border-white/[0.06]"
+          aria-label="Expression and Pose controls"
+          className="grid grid-cols-4 gap-1 p-1 rounded-lg bg-[#0A1112] border border-white/[0.06]"
         >
           {(
             [
               { id: 'MOODS' as const, label: 'Moods' },
               { id: 'FACE' as const, label: 'Face' },
               { id: 'BODY' as const, label: 'Body' },
+              { id: 'POSE' as const, label: 'Pose' },
             ] as const
           ).map((t) => {
             const active = tab === t.id;
@@ -785,6 +812,179 @@ export function ExpressionPanel({
                 onChange={(v) => onUpdateExpression({ shiverIntensity: v })}
               />
             </div>
+          </div>
+        )}
+
+        {/* TAB 4: 2.5D POSE & LOOK-AT */}
+        {tab === 'POSE' && (
+          <div className="space-y-4" onPointerDown={() => onCheckpoint?.()}>
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-semibold text-[#F7F1E5]/60">Quick Poses</span>
+                <button
+                  type="button"
+                  onClick={onResetPose}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-[#7DD4C8] hover:underline cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  Center All
+                </button>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {QUICK_POSE_PRESETS.map((preset) => (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => onUpdatePose(preset.pose)}
+                    className="py-1.5 px-1.5 rounded-md bg-[#0E1617] hover:bg-[#1D2E30] border border-white/[0.07] text-[11px] font-medium text-[#F7F1E5]/80 hover:text-[#F7F1E5] transition-colors whitespace-nowrap truncate cursor-pointer"
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </section>
+
+            {/* Simulated Look-At Target */}
+            <section className="p-3 rounded-lg bg-[#0E1617]/75 border border-white/[0.07] space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#F7F1E5]">Head &amp; Look-At</span>
+                <button
+                  type="button"
+                  onClick={onToggleLookAt}
+                  className={`px-2 py-0.5 rounded text-[10.5px] font-medium border transition-colors cursor-pointer ${
+                    lookAtEnabled
+                      ? 'bg-[#52B3A6]/20 border-[#52B3A6]/65 text-[#9EF3E8]'
+                      : 'bg-[#121D1F] border-white/[0.08] text-[#F7F1E5]/55 hover:text-[#F7F1E5]'
+                  }`}
+                >
+                  {lookAtEnabled ? 'Target On' : 'Target Off'}
+                </button>
+              </div>
+
+              {lookAtEnabled && (
+                <div className="grid grid-cols-2 gap-2 pb-2 border-b border-white/[0.06]">
+                  <StudioSlider
+                    label="Target X"
+                    value={lookAtTarget.x}
+                    defaultValue={0}
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    formatValue={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`}
+                    onChange={(x) => onChangeLookAtTarget({ ...lookAtTarget, x })}
+                    compact
+                  />
+                  <StudioSlider
+                    label="Target Y"
+                    value={lookAtTarget.y}
+                    defaultValue={0}
+                    min={-1}
+                    max={1}
+                    step={0.05}
+                    formatValue={(v) => `${v >= 0 ? '+' : ''}${v.toFixed(1)}`}
+                    onChange={(y) => onChangeLookAtTarget({ ...lookAtTarget, y })}
+                    compact
+                  />
+                </div>
+              )}
+
+              <StudioSlider
+                label="Look-At X"
+                value={pose.headLookX}
+                defaultValue={DEFAULT_POSE.headLookX}
+                min={-1}
+                max={1}
+                step={0.05}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${Math.round(v * 20)}%`}
+                onChange={(v) => onUpdatePose({ headLookX: v })}
+                compact
+              />
+              <StudioSlider
+                label="Look-At Y"
+                value={pose.headLookY}
+                defaultValue={DEFAULT_POSE.headLookY}
+                min={-1}
+                max={1}
+                step={0.05}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${Math.round(v * 20)}%`}
+                onChange={(v) => onUpdatePose({ headLookY: v })}
+                compact
+              />
+              <StudioSlider
+                label="Head Tilt"
+                value={pose.headTilt}
+                defaultValue={DEFAULT_POSE.headTilt}
+                min={-18}
+                max={18}
+                step={0.5}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
+                onChange={(v) => onUpdatePose({ headTilt: v })}
+                compact
+              />
+              <StudioSlider
+                label="Face Parallax Depth"
+                value={faceParallax}
+                defaultValue={DEFAULT_PROPORTIONS.faceParallax}
+                min={0}
+                max={2.0}
+                step={0.05}
+                formatValue={(v) => `${v.toFixed(2)}x`}
+                onChange={onUpdateFaceParallax}
+                tone="warm"
+                compact
+              />
+            </section>
+
+            {/* Body & Arms Pose */}
+            <section className="p-3 rounded-lg bg-[#0E1617]/75 border border-white/[0.07] space-y-2.5">
+              <div className="text-xs font-semibold text-[#F7F1E5]">Body &amp; Arms</div>
+              <StudioSlider
+                label="Waddle Roll (Z)"
+                value={pose.bodyRoll}
+                defaultValue={DEFAULT_POSE.bodyRoll}
+                min={-18}
+                max={18}
+                step={0.5}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
+                onChange={(v) => onUpdatePose({ bodyRoll: v })}
+                tone="warm"
+                compact
+              />
+              <StudioSlider
+                label="Lean Pitch (X)"
+                value={pose.bodyPitch}
+                defaultValue={DEFAULT_POSE.bodyPitch}
+                min={-18}
+                max={18}
+                step={0.5}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${v.toFixed(1)}°`}
+                onChange={(v) => onUpdatePose({ bodyPitch: v })}
+                tone="warm"
+                compact
+              />
+              <StudioSlider
+                label="Arm Swing"
+                value={pose.armSwing}
+                defaultValue={DEFAULT_POSE.armSwing}
+                min={-45}
+                max={45}
+                step={1}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${Math.round(v)}°`}
+                onChange={(v) => onUpdatePose({ armSwing: v })}
+                compact
+              />
+              <StudioSlider
+                label="Arm Reach / Carry"
+                value={pose.armReach}
+                defaultValue={DEFAULT_POSE.armReach}
+                min={-25}
+                max={55}
+                step={1}
+                formatValue={(v) => `${v > 0 ? '+' : ''}${Math.round(v)}°`}
+                onChange={(v) => onUpdatePose({ armReach: v })}
+                compact
+              />
+            </section>
           </div>
         )}
       </div>

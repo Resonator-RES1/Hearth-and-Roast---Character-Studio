@@ -55,7 +55,7 @@ export const ROOM_ARCHETYPE_META: Record<RoomArchetype, RoomArchetypeMeta> = {
     label: 'Lounge',
     shortLabel: 'Lounge',
     roleTag: 'Seating · Hearth',
-    summary: 'Warm timber parlor for guest tables, armchairs, and lingering regulars.',
+    summary: 'Warm timber parlor for low tables, bean-nest pods, and lingering regulars.',
     swatchColor: '#B88959',
     accentColor: '#D67B3A',
     tilePaintCost: 16,

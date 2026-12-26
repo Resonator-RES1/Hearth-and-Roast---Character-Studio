@@ -32,6 +32,7 @@ import {
   collectAllSurfaceSlots,
   isSurfacePropCompatibleWithSlot,
 } from './surfaceSlots';
+import { getSmartPropOccupiedTiles } from './smartPropCatalog';
 import { buildWallOccupancyGrid, WallOccupancyGrid } from './wallOccupancy';
 
 export interface PropValidationWorldContext {
@@ -242,7 +243,9 @@ export function validateDecorPropPlacement(
   const occupiedFloorCells = new Set<string>();
   if (entry.mountDomain === 'FLOOR_CELL') {
     for (const sp of ctx.smartProps) {
-      occupiedFloorCells.add(tileKey(sp.tile.x, sp.tile.y));
+      for (const t of getSmartPropOccupiedTiles(sp)) {
+        occupiedFloorCells.add(tileKey(t.x, t.y));
+      }
     }
     for (const dp of ctx.decorProps) {
       if (dp.instanceId === candidate.ignoreInstanceId) continue;
